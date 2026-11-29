@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Protos architecture
+- Use TanStack server routes for the same-path FHIR proxy and server functions for cohort computation; this keeps FHIR credentials server-only on the supported runtime.
+- Use standard fhir4 types and pure scoring functions with rule tests; clinical ranking must be independently verifiable.
+- Keep synthetic preview fixtures separate from connected FHIR data and never claim preview mutations were saved to FHIR.
