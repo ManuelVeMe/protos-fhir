@@ -2,13 +2,16 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearCohortCache, readCohortCache, writeCohortCache } from "./cohort-cache";
 import { cohortQuery } from "./queries";
+import { rankCohort, worklistRow, type CohortResources } from "./scoring";
 import { loadCohort } from "./cohort.functions";
 
 vi.mock("./cohort.functions", () => ({ loadCohort: vi.fn() }));
 const complete = {
   patients: [],
-  appointments: [],
-  tasks: [],
+  planned: 0,
+  deferred: 0,
+  returned: 0,
+  weekly: [0, 0, 0, 0, 0, 0],
   today: "2026-12-01",
   newly: 0,
   excluded: 0,
@@ -24,8 +27,8 @@ describe("Cohort cache recovery", () => {
     '{"patients":[]}',
     "{bad json",
     "null",
-    JSON.stringify({ ...complete, appointments: null }),
-    JSON.stringify({ ...complete, tasks: {} }),
+    JSON.stringify({ ...complete, weekly: null }),
+    JSON.stringify({ ...complete, planned: {} }),
     JSON.stringify({ ...complete, patients: [null] }),
     JSON.stringify({ ...complete, patients: [{ id: "partial", name: "Partial patient" }] }),
     JSON.stringify({ ...complete, today: "invalid" }),
@@ -34,12 +37,21 @@ describe("Cohort cache recovery", () => {
     const result = await new QueryClient().fetchQuery(cohortQuery);
     expect(result).toEqual(complete);
     expect(loadCohort).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem("protos-cohort")).toBeNull();
+    expect(readCohortCache()).toEqual(complete);
   });
   it("reuses a complete cached cohort", async () => {
     writeCohortCache(complete);
     expect(await new QueryClient().fetchQuery(cohortQuery)).toEqual(complete);
     expect(loadCohort).not.toHaveBeenCalled();
+  });
+  it("repopulates the cache after refreshing an unchanged cohort", async () => {
+    const client = new QueryClient();
+    await client.fetchQuery(cohortQuery);
+    clearCohortCache();
+    await client.invalidateQueries({ queryKey: cohortQuery.queryKey });
+    await client.fetchQuery(cohortQuery);
+    expect(readCohortCache()).toEqual(complete);
+    expect(loadCohort).toHaveBeenCalledTimes(2);
   });
   it("fetches fresh when browser storage is unavailable", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
@@ -63,4 +75,55 @@ describe("Cohort cache recovery", () => {
     });
     expect(() => writeCohortCache(complete)).not.toThrow();
   });
+});
+
+it("cache strips raw Patient data, workflow resources, and non-MR identifiers", () => {
+  const r: CohortResources = {
+    patients: [
+      {
+        resourceType: "Patient",
+        id: "1",
+        name: [{ family: "Privacy" }],
+        meta: { versionId: "secret" },
+        identifier: ["SS", "DL", "PPN", "MR"].map((code) => ({
+          type: { coding: [{ code }] },
+          value: `${code}-value`,
+        })),
+      },
+    ],
+    observations: [],
+    requests: [],
+    medications: [],
+    dispenses: [],
+    appointments: [],
+    tasks: [],
+    conditions: [],
+  };
+  const ranked = rankCohort(r, "2026-12-01");
+  const row = ranked[0];
+  if (!row) throw new Error("Missing test patient");
+  writeCohortCache({
+    ...complete,
+    patients: [{ ...worklistRow(row), patient: row.patient } as ReturnType<typeof worklistRow>],
+  });
+  const raw = sessionStorage.getItem("protos-cohort") ?? "";
+  expect(raw).not.toContain("SS-value");
+  expect(raw).not.toContain("DL-value");
+  expect(raw).not.toContain("PPN-value");
+  expect(raw).not.toContain("versionId");
+  expect(readCohortCache()?.patients[0]?.mr).toBe("MR-value");
+  expect(Object.keys(readCohortCache()?.patients[0] ?? {}).sort()).toEqual(
+    [
+      "id",
+      "name",
+      "mr",
+      "language",
+      "group",
+      "rank",
+      "status",
+      "reasons",
+      "markers",
+      "coverage",
+    ].sort(),
+  );
 });

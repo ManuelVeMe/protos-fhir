@@ -1,27 +1,23 @@
 import type * as fhir4 from "fhir/r4";
 import { patientValid } from "./scoring";
+import { allowedFhir, FhirForbidden } from "./fhir-policy";
 export async function fhirRequest(
   path: string,
   method = "GET",
   resource?: fhir4.Resource,
 ): Promise<fhir4.Resource> {
+  if (!allowedFhir(path, method)) throw new FhirForbidden();
   const base = process.env["FHIR_BASE_URL"];
   const token = process.env["FHIR_TOKEN"];
   if (!base || !token) throw new Error("FHIR connection is not configured.");
   const secure = new URL(base);
   secure.protocol = "https:";
   if (
-    !/^(Patient|Observation|MedicationRequest|MedicationDispense|Medication|Appointment|Task|Condition)(\/[A-Za-z0-9.-]+)?(\?.*)?$/.test(
-      path,
-    ) ||
-    /:contains|_sort=family/.test(path)
-  )
-    throw new Error("Unsupported FHIR request.");
-  if (
     method !== "GET" &&
     (!resource ||
       !["Patient", "Appointment", "Task"].includes(resource.resourceType) ||
-      !["POST", "PUT"].includes(method))
+      !["POST", "PUT"].includes(method) ||
+      path.split("?")[0]?.split("/")[0] !== resource.resourceType)
   )
     throw new Error("Only single-resource writes are supported.");
   if (

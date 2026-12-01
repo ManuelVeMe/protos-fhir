@@ -26,12 +26,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RecordNumber } from "@/components/protos/record-number";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shell } from "@/components/protos/shell";
 import { Intervention } from "@/components/protos/intervention";
 import { cohortQuery, pageHead } from "@/lib/protos/queries";
 import { clearCohortCache, writeCohortCache } from "@/lib/protos/cohort-cache";
 import { saveListState } from "@/lib/protos/client";
-import type { RankedPatient } from "@/lib/protos/scoring";
+import { contextReason, type WorklistPatient } from "@/lib/protos/scoring";
 import type * as fhir4 from "fhir/r4";
 const statuses = ["Unplanned", "Planned", "Set aside", "All"] as const;
 type WorkSearch = { tab: string; groups: string; q: string; page: number };
@@ -90,7 +92,7 @@ function Worklist() {
   const nav = useNavigate({ from: "/worklist" });
   const search = Route.useSearch();
   const [query, setQuery] = useState(search.q);
-  const [action, setAction] = useState<{ patient: RankedPatient; kind: "plan" | "aside" }>();
+  const [action, setAction] = useState<{ patient: WorklistPatient; kind: "plan" | "aside" }>();
   const [menu, setMenu] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -117,16 +119,12 @@ function Worklist() {
   );
   const visible = filtered.slice((search.page - 1) * 20, search.page * 20);
   const unplanned = data.patients.filter((p) => p.status === "Unplanned");
-  const recent = (date?: string) =>
-    !!date && Date.parse(date) >= Date.parse(data.today) - 7 * 86400000;
-  const appointments = data.appointments ?? [];
-  const tasks = data.tasks ?? [];
   const metrics = [
     {
-      label: "Planned interventions",
-      value: appointments.filter((a) => recent(a.created)).length,
+      label: "Interventions planned",
+      value: data.planned,
       icon: CalendarCheck,
-      note: "in the last 7 days",
+      note: "created in the last 7 days",
       color: "text-primary",
     },
     {
@@ -138,43 +136,35 @@ function Worklist() {
     },
     {
       label: "Deferred",
-      value: tasks.filter(
-        (t) => recent(t.authoredOn) && t.businessStatus?.coding?.some((c) => c.code === "deferred"),
-      ).length,
+      value: data.deferred,
       icon: Clock3,
       note: "in the last 7 days",
       color: "text-group-two",
     },
     {
       label: "Returned to worklist",
-      value: data.patients.filter(
-        (p) =>
-          p.returned &&
-          p.tasks.some((t) => recent(t.restriction?.period?.end) || recent(t.authoredOn)),
-      ).length,
+      value: data.returned,
       icon: RotateCcw,
       note: "from deferral",
       color: "text-group-three",
     },
     {
       label: "Excluded",
-      value: tasks.filter(
-        (t) => recent(t.authoredOn) && t.businessStatus?.coding?.some((c) => c.code === "excluded"),
-      ).length,
+      value: data.excluded,
       icon: Ban,
       note: "in the last 7 days",
       color: "text-muted-foreground",
     },
   ];
-  const plannedWeek = appointments.filter((a) => recent(a.created)).length;
+  const plannedWeek = data.planned;
   const urgent = unplanned.filter((p) => p.group <= 2).length;
   function updateSaved(appointment?: fhir4.Appointment, task?: fhir4.Task) {
     if (!action) return;
     const id = action.patient.id;
     qc.setQueryData(cohortQuery.queryKey, {
       ...data,
-      tasks: task ? [task, ...tasks] : tasks,
-      appointments: appointment ? [...appointments, appointment] : appointments,
+      planned: data.planned + (appointment ? 1 : 0),
+      deferred: data.deferred + (task?.businessStatus?.coding?.[0]?.code === "deferred" ? 1 : 0),
       patients: data.patients
         .map((p) =>
           p.id === id
@@ -188,12 +178,6 @@ function Worklist() {
                       : p.group <= 2
                         ? ("Unplanned" as const)
                         : ("Set aside" as const),
-                returned:
-                  action.kind === "aside" &&
-                  p.group <= 2 &&
-                  task?.businessStatus?.coding?.[0]?.code === "deferred",
-                appointments: appointment ? [...p.appointments, appointment] : p.appointments,
-                tasks: task ? [task, ...p.tasks] : p.tasks,
               }
             : p,
         )
@@ -300,16 +284,13 @@ function Worklist() {
         </div>
         <div>
           <h2 className="flex justify-between">
-            Planned interventions
+            Interventions planned
             <span className="text-[10px] font-normal text-muted-foreground">by week</span>
           </h2>
           <div className="weekly-chart">
             {Array.from({ length: 6 }, (_, i) => {
               const start = Date.parse(data.today) - (5 - i) * 7 * 86400000;
-              const count = appointments.filter((a) => {
-                const t = Date.parse(a.created ?? "");
-                return t >= start - 7 * 86400000 && t < start;
-              }).length;
+              const count = data.weekly[i] ?? 0;
               return (
                 <div className="week-column" key={i}>
                   <span
@@ -344,17 +325,28 @@ function Worklist() {
       <section className="worklist-section">
         <div className="table-tabs">
           {statuses.map((tab) => (
-            <Button
-              key={tab}
-              variant="ghost"
-              className={`tab-button ${search.tab === tab ? "selected" : ""}`}
-              onClick={() => nav({ search: { ...search, tab, page: 1 } })}
-            >
-              {tab}
-              <span className="tab-count">
-                {data.patients.filter((p) => tab === "All" || p.status === tab).length}
-              </span>
-            </Button>
+            <TooltipProvider key={tab}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    key={tab}
+                    variant="ghost"
+                    className={`tab-button ${search.tab === tab ? "selected" : ""}`}
+                    onClick={() => nav({ search: { ...search, tab, page: 1 } })}
+                  >
+                    {tab === "Planned" ? "Upcoming" : tab}
+                    <span className="tab-count">
+                      {data.patients.filter((p) => tab === "All" || p.status === tab).length}
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                {tab === "Planned" && (
+                  <TooltipContent>
+                    Proposed, pending or booked with a requested date from today
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            </TooltipProvider>
           ))}
         </div>
         <div className="table-toolbar">
@@ -438,9 +430,7 @@ function Worklist() {
                     <div className="patient-name">{p.name}</div>
                   </td>
                   <td className="mr-column">
-                    <span className="record-number" title={p.mr}>
-                      {p.mr}
-                    </span>
+                    <RecordNumber value={p.mr} />
                   </td>
                   <td>
                     <span className={`group-chip group-${p.group}`}>
@@ -449,9 +439,14 @@ function Worklist() {
                   </td>
                   <td>
                     <div className="reason-list">
-                      {p.reasons.slice(0, 4).map((r, i) => (
+                      {p.reasons.map((r, i) => (
                         <span
-                          className={`reason-chip ${p.group === 1 && i === 0 ? "alert" : ""}`}
+                          className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : p.group === 1 && i === 0 ? "alert" : ""}`}
+                          title={
+                            p.markers.find((m) => r.startsWith(`${m.label} overdue`))?.values.length
+                              ? `Last value ${p.markers.find((m) => r.startsWith(`${m.label} overdue`))?.monthsSince} months ago`
+                              : undefined
+                          }
                           key={r}
                         >
                           {r}
@@ -462,7 +457,7 @@ function Worklist() {
                   <td>
                     <span className={`status-label ${p.status === "Planned" ? "planned" : ""}`}>
                       <i className="status-dot" />
-                      {p.status}
+                      {p.status === "Planned" ? "Upcoming" : p.status}
                     </span>
                   </td>
                   <td onClick={(e) => e.stopPropagation()}>

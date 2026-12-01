@@ -1,12 +1,17 @@
 import { useState } from "react";
 import type * as fhir4 from "fhir/r4";
-import { CalendarPlus, Clock3, Check } from "lucide-react";
+import { CalendarPlus, Clock3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "./shell";
 import { fhir, today } from "@/lib/protos/client";
-import { SYSTEM, type RankedPatient } from "@/lib/protos/scoring";
+import {
+  SYSTEM,
+  interventionType,
+  overrideValid,
+  type WorklistPatient,
+} from "@/lib/protos/scoring";
 export function Intervention({
   patient,
   cohort,
@@ -14,16 +19,16 @@ export function Intervention({
   onClose,
   onSaved,
 }: {
-  patient: RankedPatient;
-  cohort: RankedPatient[];
+  patient: WorklistPatient;
+  cohort: WorklistPatient[];
   kind: "plan" | "aside";
   onClose: () => void;
   onSaved: (appointment?: fhir4.Appointment, task?: fhir4.Task) => void;
 }) {
   const [date, setDate] = useState(today());
-  const [type, setType] = useState("adherence-call");
+  const [type, setType] = useState(() => interventionType(patient));
   const [aside, setAside] = useState("deferred");
-  const [reason, setReason] = useState("patient availability");
+  const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,6 +36,14 @@ export function Intervention({
   const bypassed = cohort.filter((p) => p.rank < patient.rank && p.status === "Unplanned").length;
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (kind === "plan" && !overrideValid(bypassed, reason, note)) {
+      setError("Select a priority override reason; Other requires free text.");
+      return;
+    }
+    if (kind === "aside" && !note.trim()) {
+      setError("Enter a reason.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -57,7 +70,7 @@ export function Intervention({
             for: ref,
             focus: { reference: `Appointment/${appointment.id}` },
             reasonCode: {
-              text: reason,
+              text: reason === "other" ? note.trim() : reason,
               coding: [{ system: SYSTEM + "override-reason", code: reason.replaceAll(" ", "-") }],
             },
             input: [{ type: { text: "bypassed-count" }, valueInteger: bypassed }],
@@ -95,18 +108,23 @@ export function Intervention({
         <div className="form-grid">
           {kind === "plan" ? (
             <>
-              <label className="form-field full">
+              <label htmlFor="intervention-type" className="form-field full">
                 Intervention type
-                <select value={type} onChange={(e) => setType(e.target.value)}>
+                <select
+                  id="intervention-type"
+                  value={type}
+                  onChange={(e) => setType(e.target.value)}
+                >
                   <option value="adherence-call">Adherence call</option>
                   <option value="education-visit">Education visit</option>
                   <option value="clinical-review">Clinical review</option>
                   <option value="lab-check">Lab check</option>
                 </select>
               </label>
-              <label className="form-field full">
+              <label htmlFor="intervention-date" className="form-field full">
                 Requested date
                 <Input
+                  id="intervention-date"
                   type="date"
                   min={today()}
                   required
@@ -120,13 +138,21 @@ export function Intervention({
                     {bypassed} higher-ranked {bypassed === 1 ? "patient is" : "patients are"} still
                     unplanned.
                   </p>
-                  <label className="form-field full">
+                  <label htmlFor="override-reason" className="form-field full">
                     Reason for priority override
-                    <select value={reason} onChange={(e) => setReason(e.target.value)}>
+                    <select
+                      id="override-reason"
+                      required
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    >
+                      <option value="" disabled>
+                        Select a reason…
+                      </option>
                       <option>clinical urgency</option>
                       <option>patient availability</option>
                       <option>already in contact</option>
-                      <option>other</option>
+                      <option value="other">Other</option>
                     </select>
                   </label>
                 </>
@@ -134,17 +160,18 @@ export function Intervention({
             </>
           ) : (
             <>
-              <label className="form-field full">
+              <label htmlFor="aside-kind" className="form-field full">
                 Set-aside kind
-                <select value={aside} onChange={(e) => setAside(e.target.value)}>
+                <select id="aside-kind" value={aside} onChange={(e) => setAside(e.target.value)}>
                   <option value="deferred">Deferred</option>
                   <option value="excluded">Excluded from cohort</option>
                 </select>
               </label>
               {aside === "deferred" && (
-                <label className="form-field full">
+                <label htmlFor="aside-date" className="form-field full">
                   Review date
                   <Input
+                    id="aside-date"
                     type="date"
                     min={today()}
                     value={date}
@@ -155,9 +182,10 @@ export function Intervention({
               )}
             </>
           )}
-          <label className="form-field full">
+          <label htmlFor="intervention-note" className="form-field full">
             {kind === "aside" ? "Reason" : "Comment"}
             <Textarea
+              id="intervention-note"
               maxLength={2000}
               value={note}
               onChange={(e) => setNote(e.target.value)}

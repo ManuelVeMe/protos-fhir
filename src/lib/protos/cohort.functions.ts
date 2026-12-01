@@ -2,7 +2,7 @@ import type * as fhir4 from "fhir/r4";
 import { createServerFn } from "@tanstack/react-start";
 export const loadCohort = createServerFn({ method: "GET" }).handler(async () => {
   const { allResources } = await import("./fhir.server");
-  const { rankCohort } = await import("./scoring");
+  const { rankCohort, worklistRow } = await import("./scoring");
   const today = new Date().toISOString().slice(0, 10);
   const yearAgo = new Date(Date.parse(today) - 365 * 86400000).toISOString().slice(0, 10);
   const [patients, observations, meds, dispenses, appointments, tasks, conditions] =
@@ -24,7 +24,7 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
         "Task?code=set-aside,priority-override&_elements=code,for,status,businessStatus,statusReason,restriction,authoredOn&_count=200",
       ),
       allResources(
-        "Condition?code=414545008&clinical-status=active&_elements=subject,code&_count=200",
+        "Condition?clinical-status=active&_elements=subject,code,clinicalStatus&_count=200",
       ),
     ]);
   const resources = {
@@ -67,14 +67,29 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
   const newly = patientsRanked.filter(
     (p) => p.group <= 3 && (previous.find((old) => old.id === p.id)?.group ?? 4) === 4,
   ).length;
+  const recent = (date?: string) => !!date && Date.parse(date) >= Date.parse(today) - 7 * 86400000;
   return {
-    patients: patientsRanked,
+    patients: patientsRanked.map(worklistRow),
     today,
     newly,
-    tasks: resources.tasks,
-    appointments: resources.appointments,
-    excluded: resources.tasks.filter((t) =>
-      t.businessStatus?.coding?.some((c) => c.code === "excluded"),
+    planned: resources.appointments.filter((a) => recent(a.created)).length,
+    deferred: resources.tasks.filter(
+      (t) => recent(t.authoredOn) && t.businessStatus?.coding?.some((c) => c.code === "deferred"),
     ).length,
+    returned: patientsRanked.filter(
+      (p) =>
+        p.returned &&
+        p.tasks.some((t) => recent(t.restriction?.period?.end) || recent(t.authoredOn)),
+    ).length,
+    excluded: resources.tasks.filter(
+      (t) => recent(t.authoredOn) && t.businessStatus?.coding?.some((c) => c.code === "excluded"),
+    ).length,
+    weekly: Array.from({ length: 6 }, (_, i) => {
+      const start = Date.parse(today) - (5 - i) * 7 * 86400000;
+      return resources.appointments.filter((a) => {
+        const t = Date.parse(a.created ?? "");
+        return t >= start - 7 * 86400000 && t < start;
+      }).length;
+    }),
   };
 });

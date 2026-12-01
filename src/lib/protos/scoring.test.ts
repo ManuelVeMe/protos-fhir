@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { pdcOf, groupOf, patientValid, rankCohort, type CohortResources } from "./scoring";
+import {
+  pdcOf,
+  groupOf,
+  patientValid,
+  rankCohort,
+  monthsBefore,
+  isSocialCondition,
+  interventionType,
+  overrideValid,
+  worklistRow,
+  type CohortResources,
+} from "./scoring";
 import type * as fhir4 from "fhir/r4";
 const fill = (start: string, days: number): fhir4.MedicationDispense => ({
   resourceType: "MedicationDispense",
@@ -158,7 +169,7 @@ describe("Worklist status", () => {
   });
 });
 describe("Marker thresholds", () => {
-  it("HbA1c rise of 0.2 points is worsening", () => {
+  it("untreated prediabetes rise of 0.2 points is context only", () => {
     const r = resources();
     r.observations = [
       {
@@ -180,7 +191,7 @@ describe("Marker thresholds", () => {
     ];
     expect(
       rankCohort(r, "2026-11-29")[0]?.markers.find((m) => m.label === "HbA1c")?.worsening,
-    ).toBe(true);
+    ).toBe(false);
   });
   it("treated off-target LDL without a previous value is not proof of worsening", () => {
     const r = resources();
@@ -230,5 +241,218 @@ describe("Marker thresholds", () => {
     expect(
       rankCohort(r, "2026-11-29")[0]?.markers.find((m) => m.label === "HbA1c")?.worsening,
     ).toBe(true);
+  });
+});
+
+const observation = (
+  code: string,
+  value: number,
+  date = "2026-11-01",
+  secondary?: number,
+): fhir4.Observation => ({
+  resourceType: "Observation",
+  status: "final",
+  subject: { reference: "Patient/1" },
+  code: { coding: [{ code }] },
+  effectiveDateTime: date,
+  ...(code === "85354-9"
+    ? {
+        component: [
+          { code: { coding: [{ code: "8480-6" }] }, valueQuantity: { value } },
+          { code: { coding: [{ code: "8462-4" }] }, valueQuantity: { value: secondary ?? 70 } },
+        ],
+      }
+    : { valueQuantity: { value } }),
+});
+describe("Requested clinical safety rules", () => {
+  it("uses the last 15 calendar months including the boundary", () => {
+    expect(monthsBefore("2026-12-01", 15)).toBe("2025-09-01");
+    const r = resources();
+    r.observations = [observation("18262-6", 190, "2025-09-01")];
+    expect(rankCohort(r, "2026-12-01")[0]?.markers.find((m) => m.label === "LDL")?.current).toBe(
+      true,
+    );
+    r.observations = [observation("18262-6", 190, "2025-08-31")];
+    const marker = rankCohort(r, "2026-12-01")[0]?.markers.find((m) => m.label === "LDL");
+    expect(marker?.current).toBe(false);
+    expect(marker?.offTarget).toBe(false);
+    expect(marker?.worsening).toBe(false);
+    expect(marker?.untreated).toBe(false);
+  });
+  it.each([5.7, 6.2, 6.4])("untreated HbA1c %s cannot cause group 2", (value) => {
+    const r = resources();
+    r.observations = [observation("4548-4", value)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(4);
+  });
+  it.each([
+    [130, 80],
+    [139, 89],
+    [120, 89],
+  ])("untreated BP %s/%s cannot cause group 2", (value, secondary) => {
+    const r = resources();
+    r.observations = [observation("85354-9", value, "2026-11-01", secondary)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(4);
+  });
+  it.each([
+    [140, 70],
+    [120, 90],
+  ])("untreated BP %s/%s is clearly high", (value, secondary) => {
+    const r = resources();
+    r.observations = [observation("85354-9", value, "2026-11-01", secondary)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(2);
+  });
+  it("untreated HbA1c 6.5 causes group 2", () => {
+    const r = resources();
+    r.observations = [observation("4548-4", 6.5)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(2);
+  });
+  it("LDL without ischemia uses 160, not the goal, for untreated worsening", () => {
+    const r = resources();
+    r.observations = [observation("18262-6", 159)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(4);
+    r.observations = [observation("18262-6", 160)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(2);
+  });
+  it("ischemic heart disease uses LDL 100 for untreated worsening", () => {
+    const r = resources();
+    r.conditions = [
+      {
+        resourceType: "Condition",
+        subject: { reference: "Patient/1" },
+        code: { coding: [{ code: "414545008" }] },
+      },
+    ];
+    r.observations = [observation("18262-6", 99)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(4);
+    r.observations = [observation("18262-6", 100)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(2);
+  });
+  it.each(["clopidogrel", "prasugrel"])("active %s uses LDL 100", (text) => {
+    const r = resources();
+    r.requests = [
+      {
+        resourceType: "MedicationRequest",
+        status: "active",
+        intent: "order",
+        subject: { reference: "Patient/1" },
+        medicationCodeableConcept: { text },
+      },
+    ];
+    r.observations = [observation("18262-6", 100)];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(2);
+    const request = r.requests[0];
+    if (request) request.status = "stopped";
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(4);
+  });
+  it("overdue LDL linked to non-adherence is group 3, not group 1", () => {
+    const r = resources();
+    r.requests = [
+      {
+        resourceType: "MedicationRequest",
+        status: "active",
+        intent: "order",
+        subject: { reference: "Patient/1" },
+        medicationCodeableConcept: { coding: [{ code: "312961" }] },
+      },
+    ];
+    r.dispenses = [fill("2026-08-01", 10)];
+    r.observations = [observation("18262-6", 193.56, "2023-09-01")];
+    const p = rankCohort(r, "2026-12-01")[0];
+    expect(p?.group).toBe(3);
+    expect(p?.markers.find((m) => m.label === "LDL")?.worsening).toBe(false);
+  });
+  it("a current worsening LDL linked to non-adherence is group 1", () => {
+    const r = resources();
+    r.requests = [
+      {
+        resourceType: "MedicationRequest",
+        status: "active",
+        intent: "order",
+        subject: { reference: "Patient/1" },
+        medicationCodeableConcept: { coding: [{ code: "312961" }] },
+      },
+    ];
+    r.dispenses = [fill("2026-08-01", 10)];
+    r.observations = [observation("18262-6", 190), observation("18262-6", 180, "2026-08-01")];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(1);
+  });
+  it("missing values are overdue only", () => {
+    const p = rankCohort(resources(), "2026-12-01")[0];
+    expect(
+      p?.markers.every(
+        (m) => !m.current && m.overdue > 0 && !m.offTarget && !m.worsening && !m.untreated,
+      ),
+    ).toBe(true);
+  });
+  it.each([
+    "Has a criminal record",
+    "Received higher education",
+    "Unemployed",
+    "Housing instability",
+    "Limited social contact",
+  ])("classifies %s as social context", (text) => {
+    expect(
+      isSocialCondition({
+        resourceType: "Condition",
+        subject: { reference: "Patient/1" },
+        code: { text },
+      }),
+    ).toBe(true);
+  });
+  it("diagnoses remain diagnoses", () =>
+    expect(
+      isSocialCondition({
+        resourceType: "Condition",
+        subject: { reference: "Patient/1" },
+        code: { text: "Type 2 diabetes" },
+      }),
+    ).toBe(false));
+  it("social barriers never change clinical group", () => {
+    const r = resources();
+    const group = rankCohort(r, "2026-12-01")[0]?.group;
+    r.conditions = [
+      {
+        resourceType: "Condition",
+        subject: { reference: "Patient/1" },
+        code: { text: "Social isolation" },
+      },
+    ];
+    expect(rankCohort(r, "2026-12-01")[0]?.group).toBe(group);
+  });
+  it("requires an override reason when bypassing patients", () =>
+    expect(overrideValid(9, "", "")).toBe(false));
+  it("Other requires nonblank free text", () => {
+    expect(overrideValid(9, "other", " ")).toBe(false);
+    expect(overrideValid(9, "other", "Clinical need")).toBe(true);
+  });
+  it("does not require an override for the highest-ranked patient", () =>
+    expect(overrideValid(0, "", "")).toBe(true));
+  it("defaults only-overdue patients to lab check", () => {
+    const p = rankCohort(resources(), "2026-12-01")[0];
+    if (!p) throw new Error("missing");
+    expect(interventionType(worklistRow(p))).toBe("lab-check");
+  });
+  it("defaults untreated high markers to clinical review", () => {
+    const r = resources();
+    r.observations = [observation("4548-4", 7)];
+    const p = rankCohort(r, "2026-12-01")[0];
+    if (!p) throw new Error("missing");
+    expect(interventionType(worklistRow(p))).toBe("clinical-review");
+  });
+  it("defaults non-adherence to adherence call", () => {
+    const r = resources();
+    r.requests = [
+      {
+        resourceType: "MedicationRequest",
+        status: "active",
+        intent: "order",
+        subject: { reference: "Patient/1" },
+        medicationCodeableConcept: { coding: [{ code: "312961" }] },
+      },
+    ];
+    r.dispenses = [fill("2026-08-01", 10)];
+    const p = rankCohort(r, "2026-12-01")[0];
+    if (!p) throw new Error("missing");
+    expect(interventionType(worklistRow(p))).toBe("adherence-call");
   });
 });

@@ -19,6 +19,9 @@ export type Marker = {
   overdue: number;
   offTarget: boolean;
   untreated: boolean;
+  current: boolean;
+  monthsSince: number;
+  context: string;
 };
 export type Coverage = {
   label: string;
@@ -46,6 +49,54 @@ export type RankedPatient = {
   tasks: fhir4.Task[];
   appointments: fhir4.Appointment[];
 };
+export type WorklistPatient = Pick<
+  RankedPatient,
+  | "id"
+  | "name"
+  | "mr"
+  | "language"
+  | "group"
+  | "rank"
+  | "status"
+  | "reasons"
+  | "markers"
+  | "coverage"
+>;
+export function worklistRow(p: RankedPatient): WorklistPatient {
+  const { id, name, mr, language, group, rank, status, reasons, markers, coverage } = p;
+  return { id, name, mr, language, group, rank, status, reasons, markers, coverage };
+}
+export function monthsBefore(date: string, months: number) {
+  const d = new Date(date);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.toISOString().slice(0, 10);
+}
+export const socialTerms =
+  /criminal record|education|employment|unemployed|labor force|housing|homeless|social isolation|limited social contact|stress|transport|income|refugee|risk activity|received higher education/i;
+export const isSocialCondition = (c: fhir4.Condition) => socialTerms.test(c.code?.text ?? "");
+export const activeCondition = (c: fhir4.Condition) =>
+  !c.clinicalStatus || codesOf(c.clinicalStatus).includes("active");
+export function interventionType(p: WorklistPatient) {
+  const top = p.reasons.find((r) => !contextReason(r)) ?? "";
+  if (/PDC|no fill data/i.test(top)) return "adherence-call";
+  if (/off target, no treatment/i.test(top)) return "clinical-review";
+  if (
+    p.markers.some((m) => !m.current) &&
+    !p.markers.some((m) => m.worsening || m.offTarget) &&
+    !p.coverage.some((c) => c.pdc !== null && c.pdc < 80)
+  )
+    return "lab-check";
+  return "adherence-call";
+}
+export const contextReason = (r: string) =>
+  /^(Prediabetes range|BP .* borderline|LDL .* above goal|Barrier:|Language:|BMI)/.test(r);
+export function overrideValid(bypassed: number, reason: string, note: string) {
+  return bypassed === 0 || (!!reason.trim() && (reason !== "other" || !!note.trim()));
+}
 export const SYSTEM = "http://example.org/fhir/CodeSystem/";
 export const classes = [
   { label: "statin", codes: ["312961", "314231", "617312"], marker: "18262-6" },
@@ -113,7 +164,10 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
     .filter((p) => p.id)
     .map((p) => {
       const id = p.id ?? "";
-      const requests = r.requests.filter((x) => belongs(x.subject, id));
+      // The active-only FHIR search may omit status under _elements.
+      const requests = r.requests.filter(
+        (x) => (!x.status || x.status === "active") && belongs(x.subject, id),
+      );
       const obs = r.observations.filter((x) => belongs(x.subject, id));
       const medCodes = requests.flatMap((x) =>
         codesOf(
@@ -125,7 +179,8 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
       );
       const highRisk = medCodes.includes("855332");
       const ischemic = r.conditions.some(
-        (c) => belongs(c.subject, id) && codesOf(c.code).includes("414545008"),
+        (c) =>
+          belongs(c.subject, id) && activeCondition(c) && codesOf(c.code).includes("414545008"),
       );
       const antiplatelet = requests.some((x) =>
         /clopidogrel|prasugrel/i.test(
@@ -161,12 +216,30 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
         const activeClass = classes.find(
           (c) => c.marker === def.code && c.codes.some((code) => medCodes.includes(code)),
         );
-        const offTarget =
+        const current =
+          !!latest &&
+          latest.date.slice(0, 10) >= monthsBefore(today, 15) &&
+          latest.date.slice(0, 10) <= today;
+        const monthsSince = latest
+          ? Math.max(0, Math.floor((now - Date.parse(latest.date)) / 86400000 / 30.4375))
+          : 0;
+        const aboveGoal =
           !!latest &&
           (latest.value >= def.goal ||
             (def.secondaryGoal !== undefined && (latest.secondary ?? 0) >= def.secondaryGoal));
-        const untreated = offTarget && !activeClass;
+        const clearlyHigh =
+          !!latest &&
+          (def.code === "4548-4"
+            ? latest.value >= 6.5
+            : def.code === "85354-9"
+              ? latest.value >= 140 || (latest.secondary ?? 0) >= 90
+              : latest.value >= (ischemic || antiplatelet ? 100 : 160));
+        const mildUntreated = current && !activeClass && aboveGoal && !clearlyHigh;
+        const offTarget = current && aboveGoal && !mildUntreated;
+        const untreated = current && clearlyHigh && !activeClass;
         const worsening =
+          current &&
+          !mildUntreated &&
           !!latest &&
           ((def.code === "4548-4" &&
             (latest.value >= 6.5 || (!!prev && latest.value - prev.value >= 0.2 - 1e-9))) ||
@@ -177,14 +250,24 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
                     (def.secondaryGoal !== undefined &&
                       (latest.secondary ?? 0) >= def.secondaryGoal &&
                       (latest.secondary ?? 0) >= (prev.secondary ?? 0)))))));
-        const months = latest ? (now - Date.parse(latest.date)) / 86400000 / 30.4375 : 0;
+        const context =
+          mildUntreated && latest
+            ? def.code === "4548-4"
+              ? `Prediabetes range ${latest.value}`
+              : def.code === "85354-9"
+                ? `BP ${latest.value}/${latest.secondary ?? "—"} borderline`
+                : `LDL ${latest.value} above goal`
+            : "";
         return {
           ...def,
           values,
+          current,
+          monthsSince,
+          context,
           offTarget,
           untreated,
           worsening,
-          overdue: months > 12 ? Math.floor(months - 12) : 0,
+          overdue: current ? 0 : Math.max(1, monthsSince),
         };
       });
       const coverage = classes
@@ -238,18 +321,46 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
         "English";
       const reasons = markers.flatMap((m) => {
         const v = m.values[0];
-        if (!v) return [];
-        if (m.offTarget)
+        if (!m.current) {
+          const month = v
+            ? new Date(v.date).toLocaleDateString("en-US", {
+                month: "short",
+                year: "numeric",
+                timeZone: "UTC",
+              })
+            : "";
+          const last = v
+            ? `${Number(v.value.toFixed(1))}${v.secondary !== undefined ? `/${v.secondary}` : ""}`
+            : "";
+          const linkedOverdue = coverage.some(
+            (c) =>
+              c.pdc !== null &&
+              c.pdc < 80 &&
+              classes.find((x) => x.label === c.label)?.marker === m.code,
+          );
           return [
-            `${m.label} ${v.value}${v.secondary ? `/${v.secondary}` : ""}${m.untreated ? ", untreated" : ` ↑ (goal < ${m.goal}${m.secondaryGoal ? `/${m.secondaryGoal}` : ""})`}`,
+            v
+              ? `${m.label} overdue · last ${last} (${month})`
+              : `${m.label} overdue · no recorded value`,
+            ...(linkedOverdue ? [`${m.label} overdue — order lab`] : []),
           ];
-        if (m.overdue) return [`${m.label} ${m.overdue + 12} months ago`];
+        }
+        if (m.context) return [m.context];
+        if (m.offTarget && v)
+          return [
+            `${m.label} ${v.value}${v.secondary !== undefined ? `/${v.secondary}` : ""}${m.untreated ? " off target, no treatment" : ` ↑ (goal < ${m.goal}${m.secondaryGoal ? `/${m.secondaryGoal}` : ""})`}`,
+          ];
         return [];
       });
       coverage.forEach((c) => {
         if (c.pdc === null) reasons.push(`${c.label}: no fill data`);
-        else if (c.pdc < 80) reasons.push(`${c.label} PDC ${Math.round(c.pdc)} %`);
+        else if (c.pdc < 80) reasons.unshift(`${c.label} PDC ${Math.round(c.pdc)} %`);
       });
+      const social = r.conditions.filter((c) => belongs(c.subject, id) && activeCondition(c));
+      if (social.some((c) => /social isolation|limited social contact/i.test(c.code?.text ?? "")))
+        reasons.push("Barrier: social isolation");
+      else if (social.some((c) => /housing|homeless/i.test(c.code?.text ?? "")))
+        reasons.push("Barrier: housing");
       if (highRisk) reasons.push("high-risk medication");
       if (!language.startsWith("English")) reasons.push(`Language: ${language}`);
       const bmi = obs.find((o) => codesOf(o.code).includes("39156-5"));

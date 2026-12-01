@@ -1,0 +1,44 @@
+import { expect, it, vi } from "vitest";
+vi.mock("@tanstack/react-start", () => ({
+  createServerFn: () => ({ handler: (fn: () => unknown) => fn }),
+}));
+vi.mock("./fhir.server", () => ({
+  allResources: vi.fn(async (path: string) =>
+    path.startsWith("Patient?")
+      ? [
+          {
+            resourceType: "Patient",
+            id: "privacy",
+            name: [{ family: "Privacy" }],
+            meta: { versionId: "private-version" },
+            identifier: ["SS", "DL", "PPN", "MR"].map((code) => ({
+              type: { coding: [{ code }] },
+              value: `${code}-value`,
+            })),
+          },
+        ]
+      : [],
+  ),
+}));
+import { loadCohort } from "./cohort.functions";
+it("server response exposes only computed worklist fields and MR values", async () => {
+  const data = await loadCohort();
+  expect(Object.keys(data.patients[0] ?? {}).sort()).toEqual(
+    [
+      "id",
+      "name",
+      "mr",
+      "language",
+      "group",
+      "rank",
+      "status",
+      "reasons",
+      "markers",
+      "coverage",
+    ].sort(),
+  );
+  expect(data.patients[0]?.mr).toBe("MR-value");
+  const raw = JSON.stringify(data);
+  for (const value of ["SS-value", "DL-value", "PPN-value", "private-version"])
+    expect(raw).not.toContain(value);
+});

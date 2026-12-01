@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RecordNumber } from "@/components/protos/record-number";
 import { Shell } from "@/components/protos/shell";
 import { PatientForm } from "@/components/protos/patient-form";
 import { readFhir } from "@/lib/protos/read.functions";
@@ -202,7 +203,7 @@ function Admin() {
                     <td className="capitalize">{p.gender ?? "unknown"}</td>
                     <td>{p.birthDate ?? "—"}</td>
                     <td>
-                      <span className="record-number">{mrOf(p)}</span>
+                      <RecordNumber value={mrOf(p)} />
                     </td>
                     <td>
                       <Button

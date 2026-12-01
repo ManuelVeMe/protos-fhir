@@ -20,6 +20,7 @@ export function TrendChart({
   goal,
   secondaryGoal,
   overdue = 0,
+  context = "",
   fromDate,
   toDate,
 }: {
@@ -29,6 +30,7 @@ export function TrendChart({
   goal?: number;
   secondaryGoal?: number;
   overdue?: number;
+  context?: string;
   fromDate?: string;
   toDate?: string;
 }) {
@@ -53,8 +55,10 @@ export function TrendChart({
         <h3>{label}</h3>
         <div className="flex items-center gap-2">
           {latest && goal !== undefined && (
-            <span className={`group-chip ${overdue ? "group-2" : off ? "group-1" : "group-4"}`}>
-              {overdue ? "Overdue" : off ? "Off target" : "On target"}
+            <span
+              className={`group-chip ${context ? "bg-muted text-muted-foreground" : overdue ? "group-2" : off ? "group-1" : "group-4"}`}
+            >
+              {overdue ? "Overdue" : context ? "Context" : off ? "Off target" : "On target"}
             </span>
           )}
           <Button

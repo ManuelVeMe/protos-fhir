@@ -19,7 +19,7 @@ export function PatientForm({
   const [given, setGiven] = useState(name?.given?.join(" ") ?? "");
   const [family, setFamily] = useState(name?.family ?? "");
   const [prefix, setPrefix] = useState(name?.prefix?.join(" ") ?? "");
-  const [gender, setGender] = useState<fhir4.Patient["gender"]>(patient?.gender ?? "unknown");
+  const [gender, setGender] = useState<fhir4.Patient["gender"] | "">(patient?.gender ?? "");
   const [birth, setBirth] = useState(patient?.birthDate ?? "");
   const [phone, setPhone] = useState(
     patient?.telecom?.find((t) => t.system === "phone")?.value ?? "",
@@ -131,52 +131,69 @@ export function PatientForm({
     <Modal title={patient ? "Edit patient" : "Create patient"} onClose={onClose}>
       <form onSubmit={submit}>
         <div className="form-grid">
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-given">
             Given names
             <Input
+              id="patient-given"
               required
               value={given}
               onChange={(e) => setGiven(e.target.value)}
               maxLength={100}
             />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-family">
             Family name
             <Input
+              id="patient-family"
               required
               value={family}
               onChange={(e) => setFamily(e.target.value)}
               maxLength={100}
             />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-prefix">
             Prefix
-            <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} maxLength={30} />
+            <Input
+              id="patient-prefix"
+              value={prefix}
+              onChange={(e) => setPrefix(e.target.value)}
+              maxLength={30}
+            />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-gender">
             Gender
             <select
+              id="patient-gender"
+              required
               value={gender}
               onChange={(e) => setGender(e.target.value as fhir4.Patient["gender"])}
             >
+              <option value="" disabled>
+                Select…
+              </option>
               <option value="male">Male</option>
               <option value="female">Female</option>
               <option value="other">Other</option>
               <option value="unknown">Unknown</option>
             </select>
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-birth">
             Date of birth
             <Input
+              id="patient-birth"
               type="date"
               max={today()}
               value={birth}
               onChange={(e) => setBirth(e.target.value)}
             />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-marital">
             Marital status
-            <select value={marital} onChange={(e) => setMarital(e.target.value)}>
+            <select
+              id="patient-marital"
+              value={marital}
+              onChange={(e) => setMarital(e.target.value)}
+            >
               <option value="UNK">Unknown</option>
               <option value="S">Never married</option>
               <option value="M">Married</option>
@@ -186,43 +203,70 @@ export function PatientForm({
               <option value="L">Legally separated</option>
             </select>
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-phone">
             Phone
             <Input
+              id="patient-phone"
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               maxLength={100}
             />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-email">
             Email
             <Input
+              id="patient-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               maxLength={200}
             />
           </label>
-          <label className="form-field full">
+          <label className="form-field full" htmlFor="patient-line">
             Address
-            <Input value={line} onChange={(e) => setLine(e.target.value)} maxLength={200} />
+            <Input
+              id="patient-line"
+              value={line}
+              onChange={(e) => setLine(e.target.value)}
+              maxLength={200}
+            />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-city">
             City
-            <Input value={city} onChange={(e) => setCity(e.target.value)} maxLength={100} />
+            <Input
+              id="patient-city"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              maxLength={100}
+            />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-state">
             State / region
-            <Input value={state} onChange={(e) => setState(e.target.value)} maxLength={100} />
+            <Input
+              id="patient-state"
+              value={state}
+              onChange={(e) => setState(e.target.value)}
+              maxLength={100}
+            />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-postal">
             Postal code
-            <Input value={postal} onChange={(e) => setPostal(e.target.value)} maxLength={30} />
+            <Input
+              id="patient-postal"
+              value={postal}
+              onChange={(e) => setPostal(e.target.value)}
+              maxLength={30}
+            />
           </label>
-          <label className="form-field">
+          <label className="form-field" htmlFor="patient-language">
             Communication language
-            <Input value={language} onChange={(e) => setLanguage(e.target.value)} maxLength={100} />
+            <Input
+              id="patient-language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              maxLength={100}
+            />
           </label>
           {patient && (
             <div className="full mt-2 border-t border-border pt-4 text-[10px] text-muted-foreground">

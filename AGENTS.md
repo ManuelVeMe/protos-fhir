@@ -34,3 +34,5 @@ use the editor.
 - Use standard fhir4 types and pure scoring functions with rule tests; clinical ranking must be independently verifiable.
 - Keep synthetic preview fixtures separate from connected FHIR data and never claim preview mutations were saved to FHIR.
 - Read and write browser cohort state through the shared validated cache; invalid or unavailable storage must fall back to a fresh cohort without altering clinical rules.
+- Return and cache allowlisted computed cohort rows plus aggregate metrics, never FHIR Patient or workflow resources; detailed records are fetched separately to minimise data exposure.
+- Share the FHIR method/path allowlist between the proxy and server readers; forbidden requests fail before credentials or upstream calls.

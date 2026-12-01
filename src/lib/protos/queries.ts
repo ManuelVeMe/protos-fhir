@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { loadCohort } from "./cohort.functions";
-import { readCohortCache } from "./cohort-cache";
+import { readCohortCache, writeCohortCache } from "./cohort-cache";
 export const cohortQuery = queryOptions({
   queryKey: ["cohort"],
   queryFn: async () => {
@@ -8,7 +8,9 @@ export const cohortQuery = queryOptions({
       const cached = readCohortCache();
       if (cached) return cached;
     }
-    return loadCohort();
+    const data = await loadCohort();
+    if (typeof window !== "undefined") writeCohortCache(data);
+    return data;
   },
   staleTime: Infinity,
   retry: false,

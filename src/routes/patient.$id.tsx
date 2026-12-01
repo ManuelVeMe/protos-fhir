@@ -12,14 +12,22 @@ import {
   UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { RecordNumber } from "@/components/protos/record-number";
 import { Shell } from "@/components/protos/shell";
 import { TrendChart, type TrendValue } from "@/components/protos/trend-chart";
 import { Intervention } from "@/components/protos/intervention";
 import { PatientForm } from "@/components/protos/patient-form";
 import { pageHead } from "@/lib/protos/queries";
-import { readCohortCache, writeCohortCache } from "@/lib/protos/cohort-cache";
+import { readCohortCache, writeCohortCache, type Cohort } from "@/lib/protos/cohort-cache";
 import { fhir, pages } from "@/lib/protos/client";
-import { nameOf, mrOf, codesOf, type RankedPatient } from "@/lib/protos/scoring";
+import {
+  nameOf,
+  mrOf,
+  codesOf,
+  monthsBefore,
+  isSocialCondition,
+  contextReason,
+} from "@/lib/protos/scoring";
 export const Route = createFileRoute("/patient/$id")({
   head: () =>
     pageHead(
@@ -52,14 +60,8 @@ function PatientDetail() {
   const { id } = Route.useParams();
   const { from } = Route.useSearch();
   const nav = useNavigate();
-  const [cache, setCache] = useState<{
-    patients: RankedPatient[];
-    today: string;
-    excluded: number;
-    newly: number;
-    tasks: fhir4.Task[];
-    appointments: fhir4.Appointment[];
-  }>();
+  const [cache, setCache] = useState<Cohort>();
+  const [fullHistory, setFullHistory] = useState(false);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState(from === "worklist" ? "assessment" : "record");
   const [action, setAction] = useState<"plan" | "aside">();
@@ -78,6 +80,14 @@ function PatientDetail() {
     setReady(true);
   }, [from, nav]);
   const ranked = cache?.patients.find((p) => p.id === id);
+  const demographics = useQuery(
+    queryOptions({
+      queryKey: ["patient-header", id],
+      enabled: ready,
+      staleTime: 60000,
+      queryFn: () => fhir<fhir4.Patient>(`Patient/${id}`),
+    }),
+  );
   const record = useQuery(
     queryOptions({
       queryKey: ["clinical", id],
@@ -123,8 +133,8 @@ function PatientDetail() {
       },
     }),
   );
-  const patient = record.data?.patient ?? ranked?.patient;
-  const name = patient ? nameOf(patient) : "Patient record";
+  const patient = record.data?.patient ?? demographics.data;
+  const name = patient ? nameOf(patient) : (ranked?.name ?? "Patient record");
   const language =
     ranked?.language ??
     patient?.communication?.[0]?.language.text ??
@@ -138,23 +148,25 @@ function PatientDetail() {
           365.2425,
       )
     : undefined;
-  const dateEnd = cache?.today ?? "";
-  const dateStart = ranked
-    ? new Date(
-        Math.min(
-          Date.parse(dateEnd) - 365 * 86400000,
-          ...ranked.markers.flatMap((m) => (m.values[1] ? [Date.parse(m.values[1].date)] : [])),
-        ),
-      )
-        .toISOString()
-        .slice(0, 10)
-    : "";
+  const dateEnd = cache?.today ?? new Date().toISOString().slice(0, 10);
+  const dateStart =
+    fullHistory && ranked
+      ? new Date(
+          Math.min(
+            Date.parse(monthsBefore(dateEnd, 15)),
+            ...ranked.markers.flatMap((m) => m.values.map((v) => Date.parse(v.date))),
+            ...ranked.coverage.flatMap((c) => c.intervals.map((v) => Date.parse(v.start))),
+          ),
+        )
+          .toISOString()
+          .slice(0, 10)
+      : monthsBefore(dateEnd, 15);
   function saved(appointment?: fhir4.Appointment, task?: fhir4.Task) {
     if (cache) {
       const next = {
         ...cache,
-        tasks: task ? [task, ...cache.tasks] : cache.tasks,
-        appointments: appointment ? [...cache.appointments, appointment] : cache.appointments,
+        planned: cache.planned + (appointment ? 1 : 0),
+        deferred: cache.deferred + (task?.businessStatus?.coding?.[0]?.code === "deferred" ? 1 : 0),
         excluded: cache.excluded + (task?.businessStatus?.coding?.[0]?.code === "excluded" ? 1 : 0),
         patients: cache.patients.map((p) =>
           p.id === id
@@ -168,12 +180,6 @@ function PatientDetail() {
                       : p.group <= 2
                         ? ("Unplanned" as const)
                         : ("Set aside" as const),
-                returned:
-                  action === "aside" &&
-                  p.group <= 2 &&
-                  task?.businessStatus?.coding?.[0]?.code === "deferred",
-                appointments: appointment ? [...p.appointments, appointment] : p.appointments,
-                tasks: task ? [task, ...p.tasks] : p.tasks,
               }
             : p,
         ),
@@ -229,7 +235,9 @@ function PatientDetail() {
               {language}
             </span>
           </div>
-          <p className="record-number mt-3">Record number · {patient ? mrOf(patient) : "—"}</p>
+          <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+            Record number · <RecordNumber value={patient ? mrOf(patient) : (ranked?.mr ?? "—")} />
+          </div>
         </div>
         <div className="flex gap-2">
           {ranked && (
@@ -286,15 +294,31 @@ function PatientDetail() {
             <span className={`group-chip group-${ranked.group}`}>Group {ranked.group}</span>
             <span className="status-label">
               <i className="status-dot" />
-              {ranked.status}
+              {ranked.status === "Planned" ? "Upcoming" : ranked.status}
             </span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={fullHistory}
+              onClick={() => setFullHistory(!fullHistory)}
+            >
+              Full history
+            </Button>
             <span className="ml-auto text-[10px] text-muted-foreground">
               {dateStart} — {dateEnd}
             </span>
           </div>
           <div className="reason-list mt-5">
             {ranked.reasons.map((r) => (
-              <span key={r} className="reason-chip">
+              <span
+                key={r}
+                title={
+                  ranked.markers.find((m) => r.startsWith(`${m.label} overdue`))?.values.length
+                    ? `Last value ${ranked.markers.find((m) => r.startsWith(`${m.label} overdue`))?.monthsSince} months ago`
+                    : undefined
+                }
+                className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : ""}`}
+              >
                 {r}
               </span>
             ))}
@@ -309,6 +333,7 @@ function PatientDetail() {
                 goal={m.goal}
                 {...(m.secondaryGoal !== undefined ? { secondaryGoal: m.secondaryGoal } : {})}
                 overdue={m.overdue}
+                context={m.context}
                 fromDate={dateStart}
                 toDate={dateEnd}
               />
@@ -329,14 +354,17 @@ function PatientDetail() {
                 <div className="coverage-track">
                   {c.intervals.map((s, i) => {
                     const duration = Date.parse(dateEnd) - Date.parse(dateStart);
+                    const start = Math.max(Date.parse(s.start), Date.parse(dateStart));
+                    const end = Math.min(Date.parse(s.end), Date.parse(dateEnd));
+                    if (end <= start) return null;
                     return (
                       <span
                         key={i}
                         className="coverage-fill"
                         title={`Covered: ${s.start} — ${s.end}`}
                         style={{
-                          left: `${((Date.parse(s.start) - Date.parse(dateStart)) / duration) * 100}%`,
-                          width: `${((Date.parse(s.end) - Date.parse(s.start)) / duration) * 100}%`,
+                          left: `${((start - Date.parse(dateStart)) / duration) * 100}%`,
+                          width: `${((end - start) / duration) * 100}%`,
                         }}
                       />
                     );
@@ -367,15 +395,18 @@ function PatientDetail() {
                 </p>
               </div>
               <span className="text-xs text-muted-foreground">
-                {m.untreated
-                  ? "Off target, no treatment"
-                  : m.worsening
-                    ? "Worsening marker"
-                    : m.overdue
-                      ? `${m.overdue} months overdue`
-                      : m.values.length
-                        ? "On target"
-                        : "Not recorded"}
+                {!m.current
+                  ? m.values.length
+                    ? `Overdue · last value ${m.monthsSince} months ago`
+                    : "Overdue · no recorded value"
+                  : m.context ||
+                    (m.untreated
+                      ? "Off target, no treatment"
+                      : m.worsening
+                        ? "Worsening marker"
+                        : m.offTarget
+                          ? "Off target"
+                          : "On target")}
               </span>
             </div>
           ))}
@@ -457,9 +488,10 @@ function PatientDetail() {
                 return <TrendChart key={v.code} label={v.label} unit={v.unit} values={values} />;
               })}
             </div>
-            <h2 className="section-heading">Active conditions</h2>
-            {record.data.conditions.length ? (
-              record.data.conditions.map((c) => (
+            <h2 className="section-heading">Diagnoses</h2>
+            {record.data.conditions
+              .filter((c) => !isSocialCondition(c))
+              .map((c) => (
                 <div className="record-item" key={c.id}>
                   <span>{c.code?.text ?? c.code?.coding?.[0]?.display ?? "Unnamed condition"}</span>
                   <span className="text-muted-foreground">
@@ -468,10 +500,23 @@ function PatientDetail() {
                       "Onset not recorded"}
                   </span>
                 </div>
-              ))
-            ) : (
-              <p className="text-xs text-muted-foreground">No active conditions recorded.</p>
+              ))}
+            {!record.data.conditions.some((c) => !isSocialCondition(c)) && (
+              <p className="text-xs text-muted-foreground">No active diagnoses recorded.</p>
             )}
+            <details className="mt-6">
+              <summary className="cursor-pointer text-sm font-semibold">
+                Social context ({record.data.conditions.filter(isSocialCondition).length})
+              </summary>
+              {record.data.conditions.filter(isSocialCondition).map((c) => (
+                <div className="record-item" key={c.id}>
+                  <span>{c.code?.text ?? c.code?.coding?.[0]?.display}</span>
+                  <span className="text-muted-foreground">
+                    {c.onsetDateTime?.slice(0, 10) ?? "Onset not recorded"}
+                  </span>
+                </div>
+              ))}
+            </details>
             <h2 className="section-heading">Active medications</h2>
             {record.data.requests.length ? (
               record.data.requests.map((m) => (

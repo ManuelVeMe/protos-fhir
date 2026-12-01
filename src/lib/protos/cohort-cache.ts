@@ -3,19 +3,18 @@ import type { loadCohort } from "./cohort.functions";
 
 export type Cohort = Awaited<ReturnType<typeof loadCohort>>;
 const cacheKey = "protos-cohort";
-const resource = (resourceType: string) => z.object({ resourceType: z.literal(resourceType) });
-const tasks = z.array(resource("Task"));
-const appointments = z.array(resource("Appointment"));
+
 const schema = z.object({
   today: z.iso.date(),
   newly: z.number().int().nonnegative(),
   excluded: z.number().int().nonnegative(),
-  tasks,
-  appointments,
+  planned: z.number().int().nonnegative(),
+  deferred: z.number().int().nonnegative(),
+  returned: z.number().int().nonnegative(),
+  weekly: z.array(z.number().int().nonnegative()).length(6),
   patients: z.array(
     z.object({
       id: z.string().min(1),
-      patient: resource("Patient"),
       name: z.string(),
       mr: z.string(),
       language: z.string(),
@@ -33,6 +32,9 @@ const schema = z.object({
           overdue: z.number(),
           offTarget: z.boolean(),
           untreated: z.boolean(),
+          current: z.boolean(),
+          monthsSince: z.number().nonnegative(),
+          context: z.string(),
           values: z.array(
             z.object({ date: z.string(), value: z.number(), secondary: z.number().optional() }),
           ),
@@ -47,12 +49,6 @@ const schema = z.object({
           intervals: z.array(z.object({ start: z.string(), end: z.string() })),
         }),
       ),
-      worseningCount: z.number(),
-      overdue: z.number(),
-      lowestPdc: z.number(),
-      returned: z.boolean(),
-      tasks,
-      appointments,
     }),
   ),
 });
@@ -74,7 +70,11 @@ export function readCohortCache(): Cohort | undefined {
     const raw = sessionStorage.getItem(cacheKey);
     if (!raw) return undefined;
     const value: unknown = JSON.parse(raw);
-    if (isCohort(value)) return value;
+    const parsed = schema.safeParse(value);
+    if (parsed.success && isCohort(parsed.data)) {
+      sessionStorage.setItem(cacheKey, JSON.stringify(parsed.data));
+      return parsed.data;
+    }
   } catch {
     // Discard malformed or inaccessible browser state.
   }
@@ -84,7 +84,7 @@ export function readCohortCache(): Cohort | undefined {
 
 export function writeCohortCache(data: Cohort) {
   try {
-    sessionStorage.setItem(cacheKey, JSON.stringify(data));
+    sessionStorage.setItem(cacheKey, JSON.stringify(schema.parse(data)));
   } catch {
     // Browser caching is optional, never a prerequisite for displaying data.
   }
