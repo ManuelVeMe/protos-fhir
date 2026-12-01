@@ -1,0 +1,91 @@
+import { z } from "zod";
+import type { loadCohort } from "./cohort.functions";
+
+export type Cohort = Awaited<ReturnType<typeof loadCohort>>;
+const cacheKey = "protos-cohort";
+const resource = (resourceType: string) => z.object({ resourceType: z.literal(resourceType) });
+const tasks = z.array(resource("Task"));
+const appointments = z.array(resource("Appointment"));
+const schema = z.object({
+  today: z.iso.date(),
+  newly: z.number().int().nonnegative(),
+  excluded: z.number().int().nonnegative(),
+  tasks,
+  appointments,
+  patients: z.array(
+    z.object({
+      id: z.string().min(1),
+      patient: resource("Patient"),
+      name: z.string(),
+      mr: z.string(),
+      language: z.string(),
+      group: z.number().int().min(1).max(4),
+      rank: z.number().int().positive(),
+      status: z.enum(["Unplanned", "Planned", "Set aside", "Excluded"]),
+      reasons: z.array(z.string()),
+      markers: z.array(
+        z.object({
+          code: z.string(),
+          label: z.string(),
+          goal: z.number(),
+          secondaryGoal: z.number().optional(),
+          worsening: z.boolean(),
+          overdue: z.number(),
+          offTarget: z.boolean(),
+          untreated: z.boolean(),
+          values: z.array(
+            z.object({ date: z.string(), value: z.number(), secondary: z.number().optional() }),
+          ),
+        }),
+      ),
+      coverage: z.array(
+        z.object({
+          label: z.string(),
+          codes: z.array(z.string()),
+          pdc: z.number().nullable(),
+          worsening: z.boolean(),
+          intervals: z.array(z.object({ start: z.string(), end: z.string() })),
+        }),
+      ),
+      worseningCount: z.number(),
+      overdue: z.number(),
+      lowestPdc: z.number(),
+      returned: z.boolean(),
+      tasks,
+      appointments,
+    }),
+  ),
+});
+
+export function isCohort(value: unknown): value is Cohort {
+  return schema.safeParse(value).success;
+}
+
+export function clearCohortCache() {
+  try {
+    sessionStorage.removeItem(cacheKey);
+  } catch {
+    // Storage may be unavailable; a fresh server read must still work.
+  }
+}
+
+export function readCohortCache(): Cohort | undefined {
+  try {
+    const raw = sessionStorage.getItem(cacheKey);
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    if (isCohort(value)) return value;
+  } catch {
+    // Discard malformed or inaccessible browser state.
+  }
+  clearCohortCache();
+  return undefined;
+}
+
+export function writeCohortCache(data: Cohort) {
+  try {
+    sessionStorage.setItem(cacheKey, JSON.stringify(data));
+  } catch {
+    // Browser caching is optional, never a prerequisite for displaying data.
+  }
+}

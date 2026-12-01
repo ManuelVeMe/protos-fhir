@@ -17,6 +17,7 @@ import { TrendChart, type TrendValue } from "@/components/protos/trend-chart";
 import { Intervention } from "@/components/protos/intervention";
 import { PatientForm } from "@/components/protos/patient-form";
 import { pageHead } from "@/lib/protos/queries";
+import { readCohortCache, writeCohortCache } from "@/lib/protos/cohort-cache";
 import { fhir, pages } from "@/lib/protos/client";
 import { nameOf, mrOf, codesOf, type RankedPatient } from "@/lib/protos/scoring";
 export const Route = createFileRoute("/patient/$id")({
@@ -65,12 +66,7 @@ function PatientDetail() {
   const [edit, setEdit] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
-    let c;
-    try {
-      c = JSON.parse(sessionStorage.getItem("protos-cohort") ?? "null");
-    } catch {
-      c = null;
-    }
+    const c = readCohortCache();
     if (from === "worklist" && !c) {
       void nav({
         to: "/worklist",
@@ -183,7 +179,7 @@ function PatientDetail() {
         ),
       };
       setCache(next);
-      sessionStorage.setItem("protos-cohort", JSON.stringify(next));
+      writeCohortCache(next);
     }
     setNotice("Decision saved to FHIR.");
     void history.refetch();

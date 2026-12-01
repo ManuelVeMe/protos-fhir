@@ -1,15 +1,12 @@
 import { queryOptions } from "@tanstack/react-query";
 import { loadCohort } from "./cohort.functions";
+import { readCohortCache } from "./cohort-cache";
 export const cohortQuery = queryOptions({
   queryKey: ["cohort"],
   queryFn: async () => {
     if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem("protos-cohort");
-        if (cached) return JSON.parse(cached) as Awaited<ReturnType<typeof loadCohort>>;
-      } catch {
-        sessionStorage.removeItem("protos-cohort");
-      }
+      const cached = readCohortCache();
+      if (cached) return cached;
     }
     return loadCohort();
   },

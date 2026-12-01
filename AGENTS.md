@@ -33,3 +33,4 @@ use the editor.
 - Use TanStack server routes for the same-path FHIR proxy and server functions for cohort computation; this keeps FHIR credentials server-only on the supported runtime.
 - Use standard fhir4 types and pure scoring functions with rule tests; clinical ranking must be independently verifiable.
 - Keep synthetic preview fixtures separate from connected FHIR data and never claim preview mutations were saved to FHIR.
+- Read and write browser cohort state through the shared validated cache; invalid or unavailable storage must fall back to a fresh cohort without altering clinical rules.

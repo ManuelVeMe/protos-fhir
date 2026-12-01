@@ -1,4 +1,9 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  useNavigate,
+  useRouter,
+  type ErrorComponentProps,
+} from "@tanstack/react-router";
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -24,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Shell } from "@/components/protos/shell";
 import { Intervention } from "@/components/protos/intervention";
 import { cohortQuery, pageHead } from "@/lib/protos/queries";
+import { clearCohortCache, writeCohortCache } from "@/lib/protos/cohort-cache";
 import { saveListState } from "@/lib/protos/client";
 import type { RankedPatient } from "@/lib/protos/scoring";
 import type * as fhir4 from "fhir/r4";
@@ -50,21 +56,34 @@ export const Route = createFileRoute("/worklist")({
       </div>
     </Shell>
   ),
-  errorComponent: ({ error, reset }) => (
+  errorComponent: WorklistError,
+  component: Worklist,
+});
+function WorklistError({ error, reset }: ErrorComponentProps) {
+  const qc = useQueryClient();
+  const router = useRouter();
+  return (
     <Shell>
       <h1 className="page-title">Priority worklist</h1>
       <div className="empty-state">
         <Activity className="mx-auto mb-3 text-primary" />
         <p>{error instanceof Error ? error.message : "Unable to load the cohort."}</p>
-        <Button className="mt-5" onClick={reset}>
+        <Button
+          className="mt-5"
+          onClick={async () => {
+            clearCohortCache();
+            qc.removeQueries({ queryKey: cohortQuery.queryKey });
+            await router.invalidate();
+            reset();
+          }}
+        >
           <RefreshCw />
           Try again
         </Button>
       </div>
     </Shell>
-  ),
-  component: Worklist,
-});
+  );
+}
 function Worklist() {
   const { data } = useSuspenseQuery(cohortQuery);
   const qc = useQueryClient();
@@ -76,7 +95,7 @@ function Worklist() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
-    sessionStorage.setItem("protos-cohort", JSON.stringify(data));
+    writeCohortCache(data);
     saveListState("worklist");
   }, [data, search]);
   useEffect(() => {
@@ -100,8 +119,8 @@ function Worklist() {
   const unplanned = data.patients.filter((p) => p.status === "Unplanned");
   const recent = (date?: string) =>
     !!date && Date.parse(date) >= Date.parse(data.today) - 7 * 86400000;
-  const appointments = data.appointments;
-  const tasks = data.tasks;
+  const appointments = data.appointments ?? [];
+  const tasks = data.tasks ?? [];
   const metrics = [
     {
       label: "Planned interventions",
@@ -154,8 +173,8 @@ function Worklist() {
     const id = action.patient.id;
     qc.setQueryData(cohortQuery.queryKey, {
       ...data,
-      tasks: task ? [task, ...data.tasks] : data.tasks,
-      appointments: appointment ? [...data.appointments, appointment] : data.appointments,
+      tasks: task ? [task, ...tasks] : tasks,
+      appointments: appointment ? [...appointments, appointment] : appointments,
       patients: data.patients
         .map((p) =>
           p.id === id
@@ -200,7 +219,7 @@ function Worklist() {
           onClick={async () => {
             setRefreshing(true);
             try {
-              sessionStorage.removeItem("protos-cohort");
+              clearCohortCache();
               await qc.invalidateQueries({ queryKey: cohortQuery.queryKey });
             } finally {
               setRefreshing(false);
