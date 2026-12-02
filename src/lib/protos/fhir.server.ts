@@ -80,5 +80,12 @@ export async function allResources<T extends fhir4.Resource>(path: string): Prom
     result.push(...(bundle.entry ?? []).flatMap((e) => (e.resource ? [e.resource as T] : [])));
     next = bundle.link?.find((l) => l.relation === "next")?.url.replace("/api/fhir/", "");
   }
-  return result;
+  const seen = new Set<string>();
+  return result.filter((resource) => {
+    if (!resource.id) return true;
+    const key = `${resource.resourceType}/${resource.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

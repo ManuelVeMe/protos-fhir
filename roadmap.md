@@ -14,3 +14,4 @@
 - [x] Run focused rule tests and verify the affected screens.
 - [x] Switch to the hypertension care-gap worklist (cohort, PDC, 5 groups, chips, measure tracker, assessment).
 - [x] Correct dispense pagination and inclusive PDC, then rerun all live acceptance checks.
+- [x] Add deterministic sorting and resource de-duplication to every paged cohort search, then rerun acceptance checks.

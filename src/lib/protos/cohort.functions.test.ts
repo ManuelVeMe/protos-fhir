@@ -34,11 +34,24 @@ import { loadCohort } from "./cohort.functions";
 import { allResources } from "./fhir.server";
 it("server response exposes only computed worklist fields and MR values", async () => {
   const data = await loadCohort();
-  const dispensePath = vi
-    .mocked(allResources)
-    .mock.calls.map(([path]) => path)
-    .find((path) => path.startsWith("MedicationDispense?"));
-  expect(dispensePath).toContain("_sort=whenhandedover");
+  const paths = vi.mocked(allResources).mock.calls.map(([path]) => path);
+  expect(paths).toHaveLength(7);
+  expect(
+    Object.fromEntries(
+      paths.map((path) => [
+        path.split("?")[0],
+        new URLSearchParams(path.split("?")[1]).get("_sort"),
+      ]),
+    ),
+  ).toEqual({
+    Patient: "_id",
+    Observation: "-date",
+    MedicationRequest: "_id",
+    MedicationDispense: "whenhandedover",
+    Appointment: "_id",
+    Task: "_id",
+    Condition: "_id",
+  });
   expect(Object.keys(data.patients[0] ?? {}).sort()).toEqual(
     [
       "id",

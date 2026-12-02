@@ -7,24 +7,26 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
   const yearAgo = new Date(Date.parse(today) - 365 * 86400000).toISOString().slice(0, 10);
   const [patients, observations, meds, dispenses, appointments, tasks, conditions] =
     await Promise.all([
-      allResources("Patient?_elements=name,identifier,communication,gender,birthDate&_count=200"),
+      allResources(
+        "Patient?_elements=name,identifier,communication,gender,birthDate&_count=200&_sort=_id",
+      ),
       allResources(
         "Observation?code=4548-4,18262-6,85354-9&_elements=subject,code,effective,value,component&_sort=-date&_count=200",
       ),
       allResources(
-        "MedicationRequest?status=active&_include=MedicationRequest:medication&_elements=subject,medication,authoredOn,status&_count=200",
+        "MedicationRequest?status=active&_include=MedicationRequest:medication&_elements=subject,medication,authoredOn,status&_count=200&_sort=_id",
       ),
       allResources(
         `MedicationDispense?whenhandedover=ge${yearAgo}&_include=MedicationDispense:medication&_elements=subject,medication,whenHandedOver,daysSupply&_count=200&_sort=whenhandedover`,
       ),
       allResources(
-        "Appointment?status=proposed,pending,booked&_elements=status,participant,requestedPeriod,start,created,reasonCode&_count=200",
+        "Appointment?status=proposed,pending,booked&_elements=status,participant,requestedPeriod,start,created,reasonCode&_count=200&_sort=_id",
       ),
       allResources(
-        "Task?code=set-aside,priority-override&_elements=code,for,status,businessStatus,statusReason,restriction,authoredOn&_count=200",
+        "Task?code=set-aside,priority-override&_elements=code,for,status,businessStatus,statusReason,restriction,authoredOn&_count=200&_sort=_id",
       ),
       allResources(
-        "Condition?clinical-status=active&_elements=subject,code,clinicalStatus&_count=200",
+        "Condition?clinical-status=active&_elements=subject,code,clinicalStatus&_count=200&_sort=_id",
       ),
     ]);
   const resources = {
