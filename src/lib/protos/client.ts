@@ -27,3 +27,18 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export function saveListState(kind: string) {
   sessionStorage.setItem(`protos-${kind}-url`, location.pathname + location.search);
 }
+
+export const MR_SYSTEM = "http://example.org/fhir/sid/protos-mr";
+/** New medical record number identifier: type MR, Protos system, "MR-" + 8 random digits. */
+export function newMrIdentifier(random: () => number = Math.random): fhir4.Identifier {
+  const digits = Array.from({ length: 8 }, () => Math.floor(random() * 10) % 10).join("");
+  return {
+    use: "usual",
+    type: {
+      coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "MR" }],
+      text: "Medical record number",
+    },
+    system: MR_SYSTEM,
+    value: `MR-${digits}`,
+  };
+}

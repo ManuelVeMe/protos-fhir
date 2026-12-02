@@ -38,3 +38,5 @@ use the editor.
 - Share the FHIR method/path allowlist between the proxy and server readers; forbidden requests fail before credentials or upstream calls.
 - Classify only the hypertension cohort (diagnosis or RAS/thiazide/DHP prescription) in pure scoring code; non-cohort patients get no group so the worklist and its counts stay cohort-only.
 - Quality measures (RAS adherence, BP control) are display-only and must never feed ranking; ranking uses clinical need alone.
+- Render routes that read the browser cohort cache client-only (ssr: false); the server cannot see sessionStorage, so SSR would cause hydration mismatches.
+- New patients get an auto MR identifier (system http://example.org/fhir/sid/protos-mr, MR- + 8 digits) via newMrIdentifier; record numbers must exist on every created patient.

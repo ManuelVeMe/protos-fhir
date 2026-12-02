@@ -58,6 +58,9 @@ export const Route = createFileRoute("/worklist")({
     q: typeof s["q"] === "string" ? s["q"] : "",
     page: Math.max(1, Number(s["page"]) || 1),
   }),
+  // The cohort comes from the browser's session cache, which the server cannot see; rendering
+  // it only on the client keeps server and client markup identical (no hydration mismatch).
+  ssr: false,
   loader: ({ context }) => context.queryClient.ensureQueryData(cohortQuery),
   pendingComponent: () => (
     <Shell>

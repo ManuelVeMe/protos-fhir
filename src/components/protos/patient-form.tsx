@@ -4,7 +4,7 @@ import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "./shell";
-import { fhir, today } from "@/lib/protos/client";
+import { fhir, newMrIdentifier, today } from "@/lib/protos/client";
 import { patientValid, mrOf } from "@/lib/protos/scoring";
 export function PatientForm({
   patient,
@@ -107,6 +107,8 @@ export function PatientForm({
       out.communication = out.communication ?? [];
       out.communication[0] = { language: { text: language }, preferred: true };
     }
+    if (!patient && !out.identifier?.some((i) => i.type?.coding?.some((c) => c.code === "MR")))
+      out.identifier = [...(out.identifier ?? []), newMrIdentifier()];
     if (!patientValid(out, today())) {
       setError("Enter a family name, valid gender, and a birth date that is not in the future.");
       return;
