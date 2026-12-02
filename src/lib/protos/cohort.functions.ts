@@ -15,7 +15,7 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
         "MedicationRequest?status=active&_include=MedicationRequest:medication&_elements=subject,medication,authoredOn,status&_count=200",
       ),
       allResources(
-        `MedicationDispense?whenhandedover=ge${yearAgo}&_include=MedicationDispense:medication&_elements=subject,medication,whenHandedOver,daysSupply&_count=200`,
+        `MedicationDispense?whenhandedover=ge${yearAgo}&_include=MedicationDispense:medication&_elements=subject,medication,whenHandedOver,daysSupply&_count=200&_sort=whenhandedover`,
       ),
       allResources(
         "Appointment?status=proposed,pending,booked&_elements=status,participant,requestedPeriod,start,created,reasonCode&_count=200",

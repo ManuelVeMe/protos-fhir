@@ -235,7 +235,7 @@ const dayOf = (date: string) => Math.floor(Date.parse(date.slice(0, 10)) / 86400
 const isoOf = (day: number) => new Date(day * 86400000).toISOString().slice(0, 10);
 /**
  * Proportion of days covered over the fills of the last 365 days. Overlapping fills are
- * shifted forward (no double counting); the denominator runs from the first fill to today.
+ * shifted forward (no double counting); the first fill and today are both included in the denominator.
  */
 export function pdcOf(fills: { date: string; days: number }[], today: string) {
   const end = dayOf(today);
@@ -257,7 +257,7 @@ export function pdcOf(fills: { date: string; days: number }[], today: string) {
     if (last && start <= last.end) last.end = Math.max(last.end, stop);
     else intervals.push({ start, end: stop });
   }
-  const denominator = end - dayOf(first.date);
+  const denominator = end - dayOf(first.date) + 1;
   return {
     pdc: denominator > 0 ? Math.min(100, (covered / denominator) * 100) : null,
     intervals: intervals.map((s) => ({ start: isoOf(s.start), end: isoOf(s.end) })),

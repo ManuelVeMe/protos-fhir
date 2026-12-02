@@ -158,9 +158,9 @@ describe("Adherence (PDC)", () => {
       ],
       "2026-03-02",
     );
-    expect(r.pdc).toBe(100);
+    expect(r.pdc).toBeCloseTo((60 / 61) * 100, 5);
   });
-  it("divides by the days from the first fill to today", () => {
+  it("includes both the first fill date and today in the denominator", () => {
     const r = pdcOf(
       [
         { date: "2026-01-01", days: 30 },
@@ -168,7 +168,24 @@ describe("Adherence (PDC)", () => {
       ],
       "2026-04-01",
     );
-    expect(r.pdc).toBeCloseTo((60 / 90) * 100, 5);
+    expect(r.pdc).toBeCloseTo((60 / 91) * 100, 5);
+  });
+  it("matches the seven-fill Rosemary fixture over the inclusive window", () => {
+    const r = pdcOf(
+      [
+        { date: "2025-12-02", days: 30 },
+        { date: "2026-01-24", days: 30 },
+        { date: "2026-03-15", days: 30 },
+        { date: "2026-05-05", days: 30 },
+        { date: "2026-07-01", days: 30 },
+        { date: "2026-08-25", days: 30 },
+        { date: "2026-10-14", days: 30 },
+      ],
+      "2026-12-02",
+    );
+    expect(r.fills).toBe(7);
+    expect(r.firstFill).toBe("2025-12-02");
+    expect(r.pdc).toBeCloseTo((210 / 366) * 100, 5);
   });
   it("ignores fills older than 365 days", () =>
     expect(pdcOf([{ date: "2025-11-01", days: 30 }], TODAY).fills).toBe(0));
@@ -210,7 +227,7 @@ describe("Adherence (PDC)", () => {
         { date: "2026-01-01", days: 40 },
         { date: "2026-02-10", days: 40 },
       ],
-      addDays("2026-01-01", 100),
+      addDays("2026-01-01", 99),
     );
     expect(r.pdc).toBe(80);
   });
