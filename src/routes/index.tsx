@@ -5,7 +5,7 @@ export const Route = createFileRoute("/")({
   beforeLoad: () => {
     throw redirect({
       to: "/worklist",
-      search: { tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 },
+      search: { tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 },
     });
   },
 });

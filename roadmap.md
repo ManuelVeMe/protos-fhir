@@ -11,3 +11,5 @@
 - [x] Prioritise clearly high last overdue values within group 4 and add the recheck chip.
 - [x] Use singular “week” for a one-week clearance estimate.
 - [x] Run focused rule tests and verify the affected screens.
+- [x] Switch to the hypertension care-gap worklist (cohort, PDC, 5 groups, chips, measure tracker, assessment).
+- [ ] Verify cohort line (30 of 40) and group counts against synthetic-htn-oracle.csv — waits on the 30 hypertension patients being loaded and the oracle file.

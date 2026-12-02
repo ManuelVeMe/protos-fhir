@@ -15,6 +15,15 @@ const complete = {
   today: "2026-12-01",
   newly: 0,
   excluded: 0,
+  members: [],
+  measures: {
+    cohortSize: 0,
+    totalPatients: 0,
+    rasEligible: 0,
+    rasAdherent: 0,
+    bpControlled: 0,
+    both: 0,
+  },
 };
 beforeEach(() => {
   sessionStorage.clear();
@@ -99,7 +108,13 @@ it("cache strips raw Patient data, workflow resources, and non-MR identifiers", 
     dispenses: [],
     appointments: [],
     tasks: [],
-    conditions: [],
+    conditions: [
+      {
+        resourceType: "Condition",
+        subject: { reference: "Patient/1" },
+        code: { coding: [{ code: "59621000" }] },
+      },
+    ],
   };
   const ranked = rankCohort(r, "2026-12-01");
   const row = ranked[0];
@@ -128,7 +143,9 @@ it("cache strips raw Patient data, workflow resources, and non-MR identifiers", 
       "rank",
       "status",
       "reasons",
-      "markers",
+      "why",
+      "bp",
+      "context",
       "coverage",
     ].sort(),
   );

@@ -16,6 +16,7 @@ import { RecordNumber } from "@/components/protos/record-number";
 import { Shell } from "@/components/protos/shell";
 import { TrendChart, type TrendValue } from "@/components/protos/trend-chart";
 import { Intervention } from "@/components/protos/intervention";
+import { BpChart } from "@/components/protos/bp-chart";
 import { PatientForm } from "@/components/protos/patient-form";
 import { pageHead } from "@/lib/protos/queries";
 import { readCohortCache, writeCohortCache, type Cohort } from "@/lib/protos/cohort-cache";
@@ -27,6 +28,9 @@ import {
   monthsBefore,
   isSocialCondition,
   contextReason,
+  alertReason,
+  groupNames,
+  NOT_IN_COHORT,
 } from "@/lib/protos/scoring";
 export const Route = createFileRoute("/patient/$id")({
   head: () =>
@@ -41,7 +45,7 @@ export const Route = createFileRoute("/patient/$id")({
     if (!["admin", "worklist"].includes(search.from))
       throw redirect({
         to: "/worklist",
-        search: { tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 },
+        search: { tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 },
       });
   },
   component: PatientDetail,
@@ -72,7 +76,7 @@ function PatientDetail() {
     if (from === "worklist" && !c) {
       void nav({
         to: "/worklist",
-        search: { tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 },
+        search: { tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 },
       });
       return;
     }
@@ -80,6 +84,10 @@ function PatientDetail() {
     setReady(true);
   }, [from, nav]);
   const ranked = cache?.patients.find((p) => p.id === id);
+  const outsideCohort = !!cache && !cache.members.includes(id);
+  const assessmentNote = outsideCohort
+    ? NOT_IN_COHORT
+    : "Open from the worklist to see the assessment";
   const demographics = useQuery(
     queryOptions({
       queryKey: ["patient-header", id],
@@ -155,7 +163,8 @@ function PatientDetail() {
       ? new Date(
           Math.min(
             Date.parse(monthsBefore(dateEnd, 15)),
-            ...ranked.markers.flatMap((m) => m.values.map((v) => Date.parse(v.date))),
+            ...ranked.bp.values.map((v) => Date.parse(v.date)),
+            ...ranked.context.flatMap((m) => m.values.map((v) => Date.parse(v.date))),
             ...ranked.coverage.flatMap((c) => c.intervals.map((v) => Date.parse(v.start))),
           ),
         )
@@ -213,7 +222,7 @@ function PatientDetail() {
               ? nav({ to: "/admin", search: { name: "", _offset: 0 } })
               : nav({
                   to: "/worklist",
-                  search: { tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 },
+                  search: { tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 },
                 }));
         }}
       >
@@ -266,7 +275,7 @@ function PatientDetail() {
           variant="ghost"
           className={`tab-button ${tab === "assessment" ? "selected" : ""}`}
           disabled={!ranked}
-          title={!ranked ? "Open from the worklist to see the assessment" : undefined}
+          title={!ranked ? assessmentNote : undefined}
           onClick={() => setTab("assessment")}
         >
           Assessment
@@ -280,7 +289,7 @@ function PatientDetail() {
         </Button>
         {!ranked && (
           <span className="ml-auto self-center text-[10px] text-muted-foreground">
-            Open from the worklist to see the assessment
+            {assessmentNote}
           </span>
         )}
       </div>
@@ -292,7 +301,9 @@ function PatientDetail() {
       {tab === "assessment" && ranked ? (
         <>
           <div className="mt-6 flex flex-wrap items-center gap-2">
-            <span className={`group-chip group-${ranked.group}`}>Group {ranked.group}</span>
+            <span className={`group-chip group-${ranked.group}`}>
+              Group {ranked.group} · {groupNames[ranked.group]}
+            </span>
             <span className="status-label">
               <i className="status-dot" />
               {ranked.status === "Planned" ? "Upcoming" : ranked.status}
@@ -313,114 +324,96 @@ function PatientDetail() {
             {ranked.reasons.map((r) => (
               <span
                 key={r}
-                title={
-                  ranked.markers.find((m) => r.startsWith(`${m.label} overdue`))?.values.length
-                    ? `Last value ${ranked.markers.find((m) => r.startsWith(`${m.label} overdue`))?.monthsSince} months ago`
-                    : undefined
-                }
-                className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : ""}`}
+                className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : alertReason(r) ? "alert" : ""}`}
               >
                 {r}
               </span>
             ))}
           </div>
-          <div className="chart-grid">
-            {ranked.markers.map((m) => (
-              <TrendChart
-                key={m.code}
-                label={m.label}
-                values={m.values}
-                unit={m.code === "4548-4" ? "%" : m.code === "85354-9" ? "mmHg" : "mg/dL"}
-                goal={m.goal}
-                {...(m.secondaryGoal !== undefined ? { secondaryGoal: m.secondaryGoal } : {})}
-                overdue={m.overdue}
-                context={m.context}
-                fromDate={dateStart}
-                toDate={dateEnd}
-              />
-            ))}
+          <section className="why-panel" aria-label="Why this group">
+            <h2 className="mb-2 text-sm font-semibold">Why this group</h2>
+            <ul>
+              {ranked.why.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </section>
+          <div className="mt-6">
+            <BpChart values={ranked.bp.values} fromDate={dateStart} toDate={dateEnd} />
           </div>
-          <h2 className="section-heading">Medication fill coverage</h2>
+          <h2 className="section-heading">Fill coverage by antihypertensive class</h2>
           {ranked.coverage.length ? (
-            ranked.coverage.map((c) => (
-              <div className="coverage-row" key={c.label}>
-                <div className="mb-3 flex justify-between">
-                  <span className="text-xs font-medium capitalize">{c.label}</span>
-                  <span
-                    className={`group-chip ${c.pdc !== null && c.pdc < 80 ? "group-1" : "group-4"}`}
-                  >
-                    {c.pdc === null ? "No fill data" : `PDC ${Math.round(c.pdc)} %`}
-                  </span>
-                </div>
-                <div className="coverage-track">
-                  {c.intervals.map((s, i) => {
-                    const duration = Date.parse(dateEnd) - Date.parse(dateStart);
-                    const start = Math.max(Date.parse(s.start), Date.parse(dateStart));
-                    const end = Math.min(Date.parse(s.end), Date.parse(dateEnd));
-                    if (end <= start) return null;
-                    return (
+            ranked.coverage.map((c) => {
+              const adhRas = ranked.reasons.find((r) => r.startsWith("ADH-RAS"));
+              return (
+                <div className="coverage-row" key={c.key}>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium">
+                      {c.label}{" "}
+                      <span className="text-muted-foreground">· {c.ingredients.join(", ")}</span>
+                    </span>
+                    <span className="flex flex-wrap gap-2">
+                      {c.key === "ras" && adhRas && (
+                        <span className={`reason-chip ${alertReason(adhRas) ? "alert" : ""}`}>
+                          {adhRas}
+                        </span>
+                      )}
                       <span
-                        key={i}
-                        className="coverage-fill"
-                        title={`Covered: ${s.start} — ${s.end}`}
-                        style={{
-                          left: `${((start - Date.parse(dateStart)) / duration) * 100}%`,
-                          width: `${((end - start) / duration) * 100}%`,
-                        }}
-                      />
-                    );
-                  })}
+                        className={`group-chip ${c.fills >= 2 && c.pdc !== null && c.pdc < 80 ? "group-1" : c.fills >= 2 ? "group-5" : "group-2"}`}
+                      >
+                        {c.fills === 0
+                          ? "No fill data"
+                          : c.fills === 1
+                            ? "New start, 1 fill"
+                            : `PDC ${Math.round(c.pdc ?? 0)} %`}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="coverage-track">
+                    {c.intervals.map((s, i) => {
+                      const duration = Date.parse(dateEnd) - Date.parse(dateStart);
+                      const start = Math.max(Date.parse(s.start), Date.parse(dateStart));
+                      const end = Math.min(Date.parse(s.end), Date.parse(dateEnd));
+                      if (end <= start) return null;
+                      return (
+                        <span
+                          key={i}
+                          className="coverage-fill"
+                          title={`Covered: ${s.start} — ${s.end}`}
+                          style={{
+                            left: `${((start - Date.parse(dateStart)) / duration) * 100}%`,
+                            width: `${((end - start) / duration) * 100}%`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
+                    <span>{dateStart}</span>
+                    <span>Covered days / gaps · Goal ≥ 80 %</span>
+                    <span>{dateEnd}</span>
+                  </div>
                 </div>
-                <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
-                  <span>{dateStart}</span>
-                  <span>Covered days / gaps · Goal ≥ 80%</span>
-                  <span>{dateEnd}</span>
-                </div>
-              </div>
-            ))
+              );
+            })
           ) : (
-            <p className="text-xs text-muted-foreground">No active scored medication.</p>
+            <p className="text-xs text-muted-foreground">No active antihypertensive medication.</p>
           )}
-          <h2 className="section-heading">Assessment rules</h2>
-          {ranked.markers.map((m) => (
-            <div key={m.code} className="record-item">
-              <div>
-                <span className="font-medium">{m.label}</span>
-                <p className="mt-1 text-[10px] text-muted-foreground">
-                  {m.values[0]
-                    ? `${m.values[0].date.slice(0, 10)} · ${m.values[0].value}${m.values[0].secondary ? `/${m.values[0].secondary}` : ""} · Goal < ${m.goal}${m.secondaryGoal ? `/${m.secondaryGoal}` : ""}`
-                    : "No recorded value"}
-                  {m.values[1]
-                    ? ` · Previous ${m.values[1].value} on ${m.values[1].date.slice(0, 10)}`
-                    : ""}
-                </p>
-              </div>
-              <span className="text-xs text-muted-foreground">
-                {!m.current
-                  ? m.values.length
-                    ? `Overdue · last value ${m.monthsSince} months ago`
-                    : "Overdue · no recorded value"
-                  : m.context ||
-                    (m.untreated
-                      ? "Off target, no treatment"
-                      : m.worsening
-                        ? "Worsening marker"
-                        : m.offTarget
-                          ? "Off target"
-                          : "On target")}
-              </span>
+          <details className="mt-6">
+            <summary className="cursor-pointer text-sm font-semibold">Context (LDL, HbA1c)</summary>
+            <div className="chart-grid">
+              {ranked.context.map((m) => (
+                <TrendChart
+                  key={m.code}
+                  label={m.label}
+                  values={m.values}
+                  unit={m.unit}
+                  fromDate={dateStart}
+                  toDate={dateEnd}
+                />
+              ))}
             </div>
-          ))}
-          {ranked.coverage.map((c) => (
-            <div className="record-item" key={c.label}>
-              <span className="capitalize">{c.label}</span>
-              <span className="text-muted-foreground">
-                {c.pdc === null
-                  ? "No fill data; adherence unproven"
-                  : `PDC ${Math.round(c.pdc)}% ${c.pdc < 80 ? "< 80% · Non-adherent" : "≥ 80%"}${c.worsening ? " · Linked worsening marker" : ""}`}
-              </span>
-            </div>
-          ))}
+          </details>
           <h2 className="section-heading">Set-aside & priority override history</h2>
           {history.isPending ? (
             <p className="text-xs text-muted-foreground">Loading history…</p>

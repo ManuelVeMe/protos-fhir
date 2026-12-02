@@ -40,6 +40,10 @@ export function Intervention({
       setError("Select a priority override reason; Other requires free text.");
       return;
     }
+    if (kind === "plan" && !type) {
+      setError("Select an intervention type.");
+      return;
+    }
     if (kind === "aside" && !note.trim()) {
       setError("Enter a reason.");
       return;
@@ -112,13 +116,18 @@ export function Intervention({
                 Intervention type
                 <select
                   id="intervention-type"
+                  required
                   value={type}
                   onChange={(e) => setType(e.target.value)}
                 >
+                  <option value="" disabled>
+                    Select a type…
+                  </option>
                   <option value="adherence-call">Adherence call</option>
                   <option value="education-visit">Education visit</option>
                   <option value="clinical-review">Clinical review</option>
                   <option value="lab-check">Lab check</option>
+                  <option value="bp-check">BP check (office or home)</option>
                 </select>
               </label>
               <label htmlFor="intervention-date" className="form-field full">

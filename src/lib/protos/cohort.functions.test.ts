@@ -19,7 +19,15 @@ vi.mock("./fhir.server", () => ({
             })),
           },
         ]
-      : [],
+      : path.startsWith("Condition?")
+        ? [
+            {
+              resourceType: "Condition",
+              subject: { reference: "Patient/privacy" },
+              code: { coding: [{ code: "59621000" }] },
+            },
+          ]
+        : [],
   ),
 }));
 import { loadCohort } from "./cohort.functions";
@@ -37,7 +45,9 @@ it("server response exposes only computed worklist fields and MR values", async 
       "rank",
       "status",
       "reasons",
-      "markers",
+      "why",
+      "bp",
+      "context",
       "coverage",
     ].sort(),
   );

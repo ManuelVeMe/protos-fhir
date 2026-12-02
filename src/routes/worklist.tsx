@@ -23,7 +23,9 @@ import {
   Ban,
   CalendarCheck,
   LoaderCircle,
+  Info,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RecordNumber } from "@/components/protos/record-number";
@@ -33,7 +35,14 @@ import { Intervention } from "@/components/protos/intervention";
 import { cohortQuery, pageHead } from "@/lib/protos/queries";
 import { clearCohortCache, writeCohortCache } from "@/lib/protos/cohort-cache";
 import { saveListState } from "@/lib/protos/client";
-import { contextReason, type WorklistPatient } from "@/lib/protos/scoring";
+import {
+  alertReason,
+  contextReason,
+  COHORT_RULE,
+  groupNames,
+  type Group,
+  type WorklistPatient,
+} from "@/lib/protos/scoring";
 import type * as fhir4 from "fhir/r4";
 const statuses = ["Unplanned", "Planned", "Set aside", "All"] as const;
 type WorkSearch = { tab: string; groups: string; q: string; page: number };
@@ -41,11 +50,11 @@ export const Route = createFileRoute("/worklist")({
   head: () =>
     pageHead(
       "Priority worklist",
-      "Clinical need-led patient worklist for medication adherence, follow-up and education.",
+      "Hypertension care-gap worklist ranked by clinical need: adherence, therapy and monitoring gaps.",
     ),
   validateSearch: (s: Record<string, unknown>): WorkSearch => ({
     tab: statuses.includes(s["tab"] as (typeof statuses)[number]) ? String(s["tab"]) : "Unplanned",
-    groups: typeof s["groups"] === "string" ? s["groups"] : "1,2,3,4",
+    groups: typeof s["groups"] === "string" ? s["groups"] : "1,2,3,4,5",
     q: typeof s["q"] === "string" ? s["q"] : "",
     page: Math.max(1, Number(s["page"]) || 1),
   }),
@@ -107,6 +116,9 @@ function Worklist() {
     return () => clearTimeout(t);
   }, [query, search, nav]);
   const groups = search.groups.split(",").map(Number);
+  const allGroups: Group[] = [1, 2, 3, 4, 5];
+  const m = data.measures;
+  const pct = (num: number, den: number) => (den ? `${Math.round((num / den) * 100)} %` : "—");
   const filtered = useMemo(
     () =>
       data.patients.filter(
@@ -229,6 +241,33 @@ function Worklist() {
           })}
         </span>
       </div>
+      <section className="measure-tracker" aria-label="Measure tracker">
+        <div className="measure-card">
+          <div className="text-[11px] text-muted-foreground">RAS adherence</div>
+          <div className="measure-value">RAS adherence: {pct(m.rasAdherent, m.rasEligible)}</div>
+          <p className="metric-note">
+            {m.rasAdherent} of {m.rasEligible} patients with PDC ≥ 80 %
+          </p>
+        </div>
+        <div className="measure-card">
+          <div className="text-[11px] text-muted-foreground">Blood pressure control</div>
+          <div className="measure-value">
+            BP controlled &lt; 140/90: {pct(m.bpControlled, m.cohortSize)}
+          </div>
+          <p className="metric-note">
+            {m.bpControlled} of {m.cohortSize} cohort patients (no BP counts as not controlled)
+          </p>
+        </div>
+        <div className="measure-card">
+          <div className="text-[11px] text-muted-foreground">Group 1</div>
+          <div className="measure-value">Can move both measures: {m.both}</div>
+          <p className="metric-note">Adherence gap + uncontrolled</p>
+        </div>
+        <p className="measure-note">
+          Indicative rates for this cohort, rolling 12 months — not official HEDIS / Part D results.
+          The ranking uses clinical need only; these measures never change the order.
+        </p>
+      </section>
       <section className="metrics">
         {metrics.map((m) => (
           <div className="metric" key={m.label}>
@@ -250,35 +289,25 @@ function Worklist() {
             </span>
           </h2>
           <div className="cohort-bar">
-            {[1, 2, 3, 4].map((g) => (
+            {allGroups.map((g) => (
               <div
                 key={g}
                 className={`group-${g} flex items-center justify-center`}
                 style={{
-                  width: `${unplanned.length ? (unplanned.filter((p) => p.group === g).length / unplanned.length) * 100 : 25}%`,
-                  background: `var(--group-${["", "one", "two", "three", "four"][g]})`,
+                  width: `${unplanned.length ? (unplanned.filter((p) => p.group === g).length / unplanned.length) * 100 : 20}%`,
+                  background: `var(--group-${["", "one", "two", "three", "four", "five"][g]})`,
                 }}
               />
             ))}
           </div>
           <div className="group-legend">
-            {[1, 2, 3, 4].map((g) => (
+            {allGroups.map((g) => (
               <div key={g}>
                 <div className="flex items-center gap-2 text-base font-semibold">
                   <span className={`group-chip group-${g}`}>{g}</span>
                   {unplanned.filter((p) => p.group === g).length}
                 </div>
-                <p className="legend-label">
-                  {
-                    [
-                      "",
-                      "Adherence + worsening",
-                      "Worsening markers",
-                      "Adherence support",
-                      "Routine follow-up",
-                    ][g]
-                  }
-                </p>
+                <p className="legend-label">{groupNames[g]}</p>
               </div>
             ))}
           </div>
@@ -323,6 +352,26 @@ function Worklist() {
           {notice}
         </div>
       )}
+      <div className="cohort-line">
+        <span>
+          Hypertension cohort: {m.cohortSize} of {m.totalPatients} patients (diagnosis or active
+          blood-pressure medication). Other patients:{" "}
+          <Link to="/admin" search={{ name: "", _offset: 0 }} className="text-primary underline">
+            Patients list
+          </Link>
+          .
+        </span>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Cohort rule">
+                <Info size={13} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{COHORT_RULE}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
       <section className="worklist-section">
         <div className="table-tabs">
           {statuses.map((tab) => (
@@ -362,11 +411,12 @@ function Worklist() {
           </div>
           <div className="group-select">
             <span>Priority groups</span>
-            {[1, 2, 3, 4].map((g) => (
+            {allGroups.map((g) => (
               <Button
                 key={g}
                 variant="ghost"
-                aria-label={`Priority group ${g}`}
+                aria-label={`Priority group ${g}: ${groupNames[g]}`}
+                title={groupNames[g]}
                 aria-pressed={groups.includes(g)}
                 className={`group-filter group-${g}`}
                 onClick={() =>
@@ -389,7 +439,7 @@ function Worklist() {
         </div>
         <div className="sort-caption">
           <ArrowDownWideNarrow size={12} />
-          Sorted by: group, then clinical need
+          Sorted by: care gap, then systolic BP above goal
         </div>
         <div className="table-scroll">
           <table className="patient-table">
@@ -434,20 +484,15 @@ function Worklist() {
                     <RecordNumber value={p.mr} />
                   </td>
                   <td>
-                    <span className={`group-chip group-${p.group}`}>
+                    <span className={`group-chip group-${p.group}`} title={groupNames[p.group]}>
                       <span className="text-[9px]">●</span>Group {p.group}
                     </span>
                   </td>
                   <td>
                     <div className="reason-list">
-                      {p.reasons.map((r, i) => (
+                      {p.reasons.slice(0, 4).map((r) => (
                         <span
-                          className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : p.group === 1 && i === 0 ? "alert" : ""}`}
-                          title={
-                            p.markers.find((m) => r.startsWith(`${m.label} overdue`))?.values.length
-                              ? `Last value ${p.markers.find((m) => r.startsWith(`${m.label} overdue`))?.monthsSince} months ago`
-                              : undefined
-                          }
+                          className={`reason-chip ${contextReason(r) ? "bg-muted text-muted-foreground border-border" : alertReason(r) ? "alert" : ""}`}
                           key={r}
                         >
                           {r}

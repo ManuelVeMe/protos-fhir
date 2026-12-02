@@ -2,20 +2,20 @@ import type * as fhir4 from "fhir/r4";
 import { createServerFn } from "@tanstack/react-start";
 export const loadCohort = createServerFn({ method: "GET" }).handler(async () => {
   const { allResources } = await import("./fhir.server");
-  const { rankCohort, worklistRow } = await import("./scoring");
+  const { classifyCohort, rankCohort, worklistRow } = await import("./scoring");
   const today = new Date().toISOString().slice(0, 10);
   const yearAgo = new Date(Date.parse(today) - 365 * 86400000).toISOString().slice(0, 10);
   const [patients, observations, meds, dispenses, appointments, tasks, conditions] =
     await Promise.all([
       allResources("Patient?_elements=name,identifier,communication,gender,birthDate&_count=200"),
       allResources(
-        "Observation?code=4548-4,18262-6,85354-9,39156-5&_elements=subject,code,effective,value,component&_sort=-date&_count=200",
+        "Observation?code=4548-4,18262-6,85354-9&_elements=subject,code,effective,value,component&_sort=-date&_count=200",
       ),
       allResources(
-        "MedicationRequest?status=active&_include=MedicationRequest:medication&_elements=subject,medication,authoredOn&_count=200",
+        "MedicationRequest?status=active&_include=MedicationRequest:medication&_elements=subject,medication,authoredOn,status&_count=200",
       ),
       allResources(
-        `MedicationDispense?whenhandedover=ge${yearAgo}&_elements=subject,medicationCodeableConcept,whenHandedOver,daysSupply&_count=200`,
+        `MedicationDispense?whenhandedover=ge${yearAgo}&_include=MedicationDispense:medication&_elements=subject,medication,whenHandedOver,daysSupply&_count=200`,
       ),
       allResources(
         "Appointment?status=proposed,pending,booked&_elements=status,participant,requestedPeriod,start,created,reasonCode&_count=200",
@@ -35,7 +35,9 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
     requests: meds.filter(
       (x): x is fhir4.MedicationRequest => x.resourceType === "MedicationRequest",
     ),
-    medications: meds.filter((x): x is fhir4.Medication => x.resourceType === "Medication"),
+    medications: [...meds, ...dispenses].filter(
+      (x): x is fhir4.Medication => x.resourceType === "Medication",
+    ),
     dispenses: dispenses.filter(
       (x): x is fhir4.MedicationDispense => x.resourceType === "MedicationDispense",
     ),
@@ -45,7 +47,7 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
     tasks: tasks.filter((x): x is fhir4.Task => x.resourceType === "Task"),
     conditions: conditions.filter((x): x is fhir4.Condition => x.resourceType === "Condition"),
   };
-  const patientsRanked = rankCohort(resources, today);
+  const { ranked: patientsRanked, members, measures } = classifyCohort(resources, today);
   const previousDay = new Date(Date.parse(today) - 7 * 86400000).toISOString().slice(0, 10);
   const historical = {
     ...resources,
@@ -65,11 +67,13 @@ export const loadCohort = createServerFn({ method: "GET" }).handler(async () => 
   };
   const previous = rankCohort(historical, previousDay);
   const newly = patientsRanked.filter(
-    (p) => p.group <= 3 && (previous.find((old) => old.id === p.id)?.group ?? 4) === 4,
+    (p) => p.group <= 3 && (previous.find((old) => old.id === p.id)?.group ?? 5) >= 4,
   ).length;
   const recent = (date?: string) => !!date && Date.parse(date) >= Date.parse(today) - 7 * 86400000;
   return {
     patients: patientsRanked.map(worklistRow),
+    members,
+    measures,
     today,
     newly,
     planned: resources.appointments.filter((a) => recent(a.created)).length,

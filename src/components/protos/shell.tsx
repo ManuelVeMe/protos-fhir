@@ -14,7 +14,7 @@ export function Shell({
       <aside className="sidebar">
         <Link
           to="/worklist"
-          search={{ tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 }}
+          search={{ tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 }}
           className="brand"
         >
           <span className="brand-mark">
@@ -26,7 +26,7 @@ export function Shell({
           <p className="nav-section">CARE MANAGEMENT</p>
           <Link
             to="/worklist"
-            search={{ tab: "Unplanned", groups: "1,2,3,4", q: "", page: 1 }}
+            search={{ tab: "Unplanned", groups: "1,2,3,4,5", q: "", page: 1 }}
             className={`nav-link ${active === "worklist" ? "active" : ""}`}
           >
             <ListOrdered size={18} />

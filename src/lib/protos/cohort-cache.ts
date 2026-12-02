@@ -3,6 +3,12 @@ import type { loadCohort } from "./cohort.functions";
 
 export type Cohort = Awaited<ReturnType<typeof loadCohort>>;
 const cacheKey = "protos-cohort";
+const bpReading = z.object({
+  date: z.string(),
+  systolic: z.number(),
+  diastolic: z.number(),
+  readings: z.number().int().positive(),
+});
 
 const schema = z.object({
   today: z.iso.date(),
@@ -12,6 +18,15 @@ const schema = z.object({
   deferred: z.number().int().nonnegative(),
   returned: z.number().int().nonnegative(),
   weekly: z.array(z.number().int().nonnegative()).length(6),
+  members: z.array(z.string().min(1)),
+  measures: z.object({
+    cohortSize: z.number().int().nonnegative(),
+    totalPatients: z.number().int().nonnegative(),
+    rasEligible: z.number().int().nonnegative(),
+    rasAdherent: z.number().int().nonnegative(),
+    bpControlled: z.number().int().nonnegative(),
+    both: z.number().int().nonnegative(),
+  }),
   patients: z.array(
     z.object({
       id: z.string().min(1),
@@ -20,34 +35,35 @@ const schema = z.object({
       language: z.string(),
       gender: z.enum(["male", "female", "other", "unknown"]).nullable(),
       birthDate: z.iso.date().nullable(),
-      group: z.number().int().min(1).max(4),
+      group: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
       rank: z.number().int().positive(),
       status: z.enum(["Unplanned", "Planned", "Set aside", "Excluded"]),
       reasons: z.array(z.string()),
-      markers: z.array(
+      why: z.array(z.string()),
+      bp: z.object({
+        values: z.array(bpReading),
+        current: bpReading.nullable(),
+        last: bpReading.nullable(),
+        monthsSince: z.number().nonnegative(),
+      }),
+      context: z.array(
         z.object({
           code: z.string(),
           label: z.string(),
+          unit: z.string(),
           goal: z.number(),
-          secondaryGoal: z.number().optional(),
-          worsening: z.boolean(),
-          overdue: z.number(),
-          offTarget: z.boolean(),
-          untreated: z.boolean(),
-          current: z.boolean(),
-          monthsSince: z.number().nonnegative(),
-          context: z.string(),
-          values: z.array(
-            z.object({ date: z.string(), value: z.number(), secondary: z.number().optional() }),
-          ),
+          values: z.array(z.object({ date: z.string(), value: z.number() })),
         }),
       ),
       coverage: z.array(
         z.object({
+          key: z.string(),
           label: z.string(),
-          codes: z.array(z.string()),
+          ingredients: z.array(z.string()),
+          prescribed: z.boolean(),
+          fills: z.number().int().nonnegative(),
+          firstFill: z.string().nullable(),
           pdc: z.number().nullable(),
-          worsening: z.boolean(),
           intervals: z.array(z.object({ start: z.string(), end: z.string() })),
         }),
       ),

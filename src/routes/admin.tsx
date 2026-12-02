@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type * as fhir4 from "fhir/r4";
 import {
@@ -17,9 +17,10 @@ import { RecordNumber } from "@/components/protos/record-number";
 import { Shell } from "@/components/protos/shell";
 import { PatientForm } from "@/components/protos/patient-form";
 import { readFhir } from "@/lib/protos/read.functions";
-import { pageHead } from "@/lib/protos/queries";
+import { cohortQuery, pageHead } from "@/lib/protos/queries";
 import { fhir, saveListState } from "@/lib/protos/client";
-import { nameOf, mrOf } from "@/lib/protos/scoring";
+import { nameOf, mrOf, NOT_IN_COHORT } from "@/lib/protos/scoring";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 type AdminSearch = { name: string; _offset: number };
 const adminOptions = (s: AdminSearch) =>
   queryOptions({
@@ -59,6 +60,7 @@ function Admin() {
   const nav = useNavigate({ from: "/admin" });
   const qc = useQueryClient();
   const { data } = useSuspenseQuery(adminOptions(search));
+  const cohort = useQuery(cohortQuery);
   const [term, setTerm] = useState(search.name);
   const [form, setForm] = useState<"create" | fhir4.Patient>();
   const [busy, setBusy] = useState("");
@@ -149,11 +151,12 @@ function Admin() {
         <div className="table-scroll">
           <table className="patient-table">
             <colgroup>
-              <col className="w-[30%]" />
-              <col className="w-[13%]" />
-              <col className="w-[16%]" />
-              <col className="w-[33%]" />
-              <col className="w-[8%]" />
+              <col className="w-[27%]" />
+              <col className="w-[11%]" />
+              <col className="w-[14%]" />
+              <col className="w-[24%]" />
+              <col className="w-[17%]" />
+              <col className="w-[7%]" />
             </colgroup>
             <thead>
               <tr>
@@ -161,6 +164,7 @@ function Admin() {
                 <th>Gender</th>
                 <th>Date of birth</th>
                 <th>Record number</th>
+                <th>Worklist</th>
                 <th aria-label="Edit" />
               </tr>
             </thead>
@@ -204,6 +208,30 @@ function Admin() {
                     <td>{p.birthDate ?? "—"}</td>
                     <td>
                       <RecordNumber value={mrOf(p)} />
+                    </td>
+                    <td>
+                      {!cohort.data ? (
+                        <span className="text-[10px] text-muted-foreground">
+                          {cohort.isError ? "Unavailable" : "Checking…"}
+                        </span>
+                      ) : cohort.data.members.includes(p.id ?? "") ? (
+                        <span className="group-chip group-5">In worklist</span>
+                      ) : (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span
+                                className="group-chip bg-muted text-muted-foreground"
+                                tabIndex={0}
+                                title={NOT_IN_COHORT}
+                              >
+                                Not in worklist
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{NOT_IN_COHORT}</TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
                     </td>
                     <td>
                       <Button

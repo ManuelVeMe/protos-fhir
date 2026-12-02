@@ -36,3 +36,5 @@ use the editor.
 - Read and write browser cohort state through the shared validated cache; invalid or unavailable storage must fall back to a fresh cohort without altering clinical rules.
 - Return and cache allowlisted computed cohort rows plus aggregate metrics, never FHIR Patient or workflow resources; detailed records are fetched separately to minimise data exposure.
 - Share the FHIR method/path allowlist between the proxy and server readers; forbidden requests fail before credentials or upstream calls.
+- Classify only the hypertension cohort (diagnosis or RAS/thiazide/DHP prescription) in pure scoring code; non-cohort patients get no group so the worklist and its counts stay cohort-only.
+- Quality measures (RAS adherence, BP control) are display-only and must never feed ranking; ranking uses clinical need alone.
