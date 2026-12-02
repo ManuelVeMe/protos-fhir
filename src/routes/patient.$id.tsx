@@ -83,7 +83,7 @@ function PatientDetail() {
   const demographics = useQuery(
     queryOptions({
       queryKey: ["patient-header", id],
-      enabled: ready,
+      enabled: ready && !ranked,
       staleTime: 60000,
       queryFn: () => fhir<fhir4.Patient>(`Patient/${id}`),
     }),
@@ -140,7 +140,8 @@ function PatientDetail() {
     patient?.communication?.[0]?.language.text ??
     patient?.communication?.[0]?.language.coding?.[0]?.display ??
     "Not recorded";
-  const birth = patient?.birthDate;
+  const gender = ranked?.gender ?? patient?.gender;
+  const birth = ranked?.birthDate ?? patient?.birthDate;
   const age = birth
     ? Math.floor(
         (Date.parse(cache?.today ?? new Date().toISOString()) - Date.parse(birth)) /
@@ -224,7 +225,7 @@ function PatientDetail() {
           <div className="eyebrow mb-2">PATIENT {ranked ? `· RANK ${ranked.rank}` : ""}</div>
           <h1 className="page-title">{name}</h1>
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-            {patient?.gender && <span className="capitalize">{patient.gender}</span>}
+            {gender && <span className="capitalize">{gender}</span>}
             {birth && (
               <span>
                 {birth} · {age} years

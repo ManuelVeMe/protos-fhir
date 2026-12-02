@@ -18,6 +18,8 @@ const schema = z.object({
       name: z.string(),
       mr: z.string(),
       language: z.string(),
+      gender: z.enum(["male", "female", "other", "unknown"]).nullable(),
+      birthDate: z.iso.date().nullable(),
       group: z.number().int().min(1).max(4),
       rank: z.number().int().positive(),
       status: z.enum(["Unplanned", "Planned", "Set aside", "Excluded"]),

@@ -158,6 +158,7 @@ function Worklist() {
   ];
   const plannedWeek = data.planned;
   const urgent = unplanned.filter((p) => p.group <= 2).length;
+  const clearanceWeeks = plannedWeek ? Math.ceil(urgent / plannedWeek) : 0;
   function updateSaved(appointment?: fhir4.Appointment, task?: fhir4.Task) {
     if (!action) return;
     const id = action.patient.id;
@@ -311,7 +312,7 @@ function Worklist() {
           </div>
           <p className="clearance">
             {plannedWeek
-              ? `≈ ${Math.ceil(urgent / plannedWeek)} weeks to clear groups 1–2 at this rate`
+              ? `≈ ${clearanceWeeks} ${clearanceWeeks === 1 ? "week" : "weeks"} to clear groups 1–2 at this rate`
               : "Clearance estimate available after interventions are planned."}
           </p>
         </div>

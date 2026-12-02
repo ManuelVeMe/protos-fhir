@@ -84,6 +84,8 @@ it("cache strips raw Patient data, workflow resources, and non-MR identifiers", 
         resourceType: "Patient",
         id: "1",
         name: [{ family: "Privacy" }],
+        gender: "female",
+        birthDate: "1980-04-12",
         meta: { versionId: "secret" },
         identifier: ["SS", "DL", "PPN", "MR"].map((code) => ({
           type: { coding: [{ code }] },
@@ -112,12 +114,16 @@ it("cache strips raw Patient data, workflow resources, and non-MR identifiers", 
   expect(raw).not.toContain("PPN-value");
   expect(raw).not.toContain("versionId");
   expect(readCohortCache()?.patients[0]?.mr).toBe("MR-value");
+  expect(readCohortCache()?.patients[0]?.gender).toBe("female");
+  expect(readCohortCache()?.patients[0]?.birthDate).toBe("1980-04-12");
   expect(Object.keys(readCohortCache()?.patients[0] ?? {}).sort()).toEqual(
     [
       "id",
       "name",
       "mr",
       "language",
+      "gender",
+      "birthDate",
       "group",
       "rank",
       "status",

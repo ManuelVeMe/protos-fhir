@@ -6,3 +6,8 @@
 - [x] Fix invalid cohort cache recovery and verify the worklist and retry flow.
 - [x] Apply A–G clinical classification, social context, forms, minimisation, proxy, and display fixes.
 - [x] Run rule tests and live acceptance checks, including group counts and load timing.
+- [x] Cache gender and birth date and show them on Assessment without a header request.
+- [x] Merge overdue lab-order chips and separate 12-month overdue from 15-month clinical validity.
+- [x] Prioritise clearly high last overdue values within group 4 and add the recheck chip.
+- [x] Use singular “week” for a one-week clearance estimate.
+- [x] Run focused rule tests and verify the affected screens.

@@ -36,6 +36,8 @@ export type RankedPatient = {
   name: string;
   mr: string;
   language: string;
+  gender: "male" | "female" | "other" | "unknown" | null;
+  birthDate: string | null;
   group: number;
   rank: number;
   status: "Unplanned" | "Planned" | "Set aside" | "Excluded";
@@ -46,6 +48,7 @@ export type RankedPatient = {
   overdue: number;
   lowestPdc: number;
   returned: boolean;
+  lastValueHigh: boolean;
   tasks: fhir4.Task[];
   appointments: fhir4.Appointment[];
 };
@@ -55,6 +58,8 @@ export type WorklistPatient = Pick<
   | "name"
   | "mr"
   | "language"
+  | "gender"
+  | "birthDate"
   | "group"
   | "rank"
   | "status"
@@ -63,8 +68,34 @@ export type WorklistPatient = Pick<
   | "coverage"
 >;
 export function worklistRow(p: RankedPatient): WorklistPatient {
-  const { id, name, mr, language, group, rank, status, reasons, markers, coverage } = p;
-  return { id, name, mr, language, group, rank, status, reasons, markers, coverage };
+  const {
+    id,
+    name,
+    mr,
+    language,
+    gender,
+    birthDate,
+    group,
+    rank,
+    status,
+    reasons,
+    markers,
+    coverage,
+  } = p;
+  return {
+    id,
+    name,
+    mr,
+    language,
+    gender,
+    birthDate,
+    group,
+    rank,
+    status,
+    reasons,
+    markers,
+    coverage,
+  };
 }
 export function monthsBefore(date: string, months: number) {
   const d = new Date(date);
@@ -85,7 +116,7 @@ export function interventionType(p: WorklistPatient) {
   if (/PDC|no fill data/i.test(top)) return "adherence-call";
   if (/off target, no treatment/i.test(top)) return "clinical-review";
   if (
-    p.markers.some((m) => !m.current) &&
+    p.markers.some((m) => m.overdue > 0) &&
     !p.markers.some((m) => m.worsening || m.offTarget) &&
     !p.coverage.some((c) => c.pdc !== null && c.pdc < 80)
   )
@@ -147,6 +178,17 @@ export function pdcOf(fills: fhir4.MedicationDispense[], today: string) {
       end: new Date(s.end * 86400000).toISOString().slice(0, 10),
     })),
   };
+}
+export function clearlyHighValue(
+  code: string,
+  value: number,
+  secondary: number | undefined,
+  ascvd: boolean,
+) {
+  if (code === "4548-4") return value >= 6.5;
+  if (code === "85354-9") return value >= 140 || (secondary ?? 0) >= 90;
+  if (code === "18262-6") return value >= (ascvd ? 100 : 160);
+  return false;
 }
 export function groupOf(nonAdherent: boolean, linkedWorsening: boolean, worsening: boolean) {
   return nonAdherent && linkedWorsening ? 1 : worsening ? 2 : nonAdherent ? 3 : 4;
@@ -221,7 +263,13 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
           latest.date.slice(0, 10) >= monthsBefore(today, 15) &&
           latest.date.slice(0, 10) <= today;
         const monthsSince = latest
-          ? Math.max(0, Math.floor((now - Date.parse(latest.date)) / 86400000 / 30.4375))
+          ? Math.max(
+              0,
+              (new Date(now).getUTCFullYear() - new Date(latest.date).getUTCFullYear()) * 12 +
+                new Date(now).getUTCMonth() -
+                new Date(latest.date).getUTCMonth() -
+                (new Date(now).getUTCDate() < new Date(latest.date).getUTCDate() ? 1 : 0),
+            )
           : 0;
         const aboveGoal =
           !!latest &&
@@ -229,11 +277,7 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
             (def.secondaryGoal !== undefined && (latest.secondary ?? 0) >= def.secondaryGoal));
         const clearlyHigh =
           !!latest &&
-          (def.code === "4548-4"
-            ? latest.value >= 6.5
-            : def.code === "85354-9"
-              ? latest.value >= 140 || (latest.secondary ?? 0) >= 90
-              : latest.value >= (ischemic || antiplatelet ? 100 : 160));
+          clearlyHighValue(def.code, latest.value, latest.secondary, ischemic || antiplatelet);
         const mildUntreated = current && !activeClass && aboveGoal && !clearlyHigh;
         const offTarget = current && aboveGoal && !mildUntreated;
         const untreated = current && clearlyHigh && !activeClass;
@@ -258,6 +302,12 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
                 ? `BP ${latest.value}/${latest.secondary ?? "—"} borderline`
                 : `LDL ${latest.value} above goal`
             : "";
+        const overdue =
+          !latest ||
+          latest.date.slice(0, 10) > today ||
+          latest.date.slice(0, 10) < monthsBefore(today, 12)
+            ? Math.max(1, monthsSince)
+            : 0;
         return {
           ...def,
           values,
@@ -267,7 +317,7 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
           offTarget,
           untreated,
           worsening,
-          overdue: current ? 0 : Math.max(1, monthsSince),
+          overdue,
         };
       });
       const coverage = classes
@@ -288,6 +338,14 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
       const linked = coverage.some((c) => c.pdc !== null && c.pdc < 80 && c.worsening);
       const worseningCount = markers.filter((m) => m.worsening).length;
       const group = groupOf(nonAdherent, linked, worseningCount > 0);
+      const lastValueHigh = markers.some((m) => {
+        const latest = m.values[0];
+        return (
+          !!latest &&
+          m.overdue > 0 &&
+          clearlyHighValue(m.code, latest.value, latest.secondary, ischemic || antiplatelet)
+        );
+      });
       const tasks = r.tasks
         .filter((t) => belongs(t.for, id))
         .sort((a, b) => (b.authoredOn ?? "").localeCompare(a.authoredOn ?? ""));
@@ -321,6 +379,13 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
         "English";
       const reasons = markers.flatMap((m) => {
         const v = m.values[0];
+        const linkedOverdue = coverage.some(
+          (c) =>
+            c.pdc !== null &&
+            c.pdc < 80 &&
+            classes.find((x) => x.label === c.label)?.marker === m.code,
+        );
+        const labSuffix = linkedOverdue ? " — order lab" : "";
         if (!m.current) {
           const month = v
             ? new Date(v.date).toLocaleDateString("en-US", {
@@ -332,30 +397,31 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
           const last = v
             ? `${Number(v.value.toFixed(1))}${v.secondary !== undefined ? `/${v.secondary}` : ""}`
             : "";
-          const linkedOverdue = coverage.some(
-            (c) =>
-              c.pdc !== null &&
-              c.pdc < 80 &&
-              classes.find((x) => x.label === c.label)?.marker === m.code,
-          );
           return [
             v
-              ? `${m.label} overdue · last ${last} (${month})`
-              : `${m.label} overdue · no recorded value`,
-            ...(linkedOverdue ? [`${m.label} overdue — order lab`] : []),
+              ? `${m.label} overdue · last ${last} (${month})${labSuffix}`
+              : `${m.label} overdue · no recorded value${labSuffix}`,
           ];
         }
-        if (m.context) return [m.context];
-        if (m.offTarget && v)
-          return [
-            `${m.label} ${v.value}${v.secondary !== undefined ? `/${v.secondary}` : ""}${m.untreated ? " off target, no treatment" : ` ↑ (goal < ${m.goal}${m.secondaryGoal ? `/${m.secondaryGoal}` : ""})`}`,
-          ];
-        return [];
+        const clinicalReasons = m.context
+          ? [m.context]
+          : m.offTarget && v
+            ? [
+                `${m.label} ${v.value}${v.secondary !== undefined ? `/${v.secondary}` : ""}${m.untreated ? " off target, no treatment" : ` ↑ (goal < ${m.goal}${m.secondaryGoal ? `/${m.secondaryGoal}` : ""})`}`,
+              ]
+            : m.overdue && v
+              ? [
+                  `${m.label} ${v.value}${v.secondary !== undefined ? `/${v.secondary}` : ""} on target`,
+                ]
+              : [];
+        if (!m.overdue || !v) return clinicalReasons;
+        return [...clinicalReasons, `${m.label} overdue (${m.monthsSince} months)${labSuffix}`];
       });
       coverage.forEach((c) => {
         if (c.pdc === null) reasons.push(`${c.label}: no fill data`);
         else if (c.pdc < 80) reasons.unshift(`${c.label} PDC ${Math.round(c.pdc)} %`);
       });
+      if (group === 4 && lastValueHigh) reasons.unshift("Last value high — recheck");
       const social = r.conditions.filter((c) => belongs(c.subject, id) && activeCondition(c));
       if (social.some((c) => /social isolation|limited social contact/i.test(c.code?.text ?? "")))
         reasons.push("Barrier: social isolation");
@@ -373,6 +439,8 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
         name: nameOf(p),
         mr: mrOf(p),
         language,
+        gender: p.gender ?? null,
+        birthDate: p.birthDate ?? null,
         group,
         rank: 0,
         status,
@@ -383,6 +451,7 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
         overdue: Math.max(...markers.map((m) => m.overdue), 0),
         lowestPdc: Math.min(...coverage.map((c) => c.pdc ?? 100), 100),
         returned,
+        lastValueHigh,
         tasks,
         appointments,
       };
@@ -391,6 +460,7 @@ export function rankCohort(r: CohortResources, today: string): RankedPatient[] {
     .sort(
       (a, b) =>
         a.group - b.group ||
+        (a.group === 4 ? Number(b.lastValueHigh) - Number(a.lastValueHigh) : 0) ||
         b.worseningCount - a.worseningCount ||
         b.overdue - a.overdue ||
         a.lowestPdc - b.lowestPdc ||

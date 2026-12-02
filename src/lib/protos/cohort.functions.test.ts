@@ -10,6 +10,8 @@ vi.mock("./fhir.server", () => ({
             resourceType: "Patient",
             id: "privacy",
             name: [{ family: "Privacy" }],
+            gender: "female",
+            birthDate: "1980-04-12",
             meta: { versionId: "private-version" },
             identifier: ["SS", "DL", "PPN", "MR"].map((code) => ({
               type: { coding: [{ code }] },
@@ -29,6 +31,8 @@ it("server response exposes only computed worklist fields and MR values", async 
       "name",
       "mr",
       "language",
+      "gender",
+      "birthDate",
       "group",
       "rank",
       "status",
@@ -38,6 +42,8 @@ it("server response exposes only computed worklist fields and MR values", async 
     ].sort(),
   );
   expect(data.patients[0]?.mr).toBe("MR-value");
+  expect(data.patients[0]?.gender).toBe("female");
+  expect(data.patients[0]?.birthDate).toBe("1980-04-12");
   const raw = JSON.stringify(data);
   for (const value of ["SS-value", "DL-value", "PPN-value", "private-version"])
     expect(raw).not.toContain(value);
