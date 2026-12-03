@@ -108,11 +108,13 @@ function PatientDetail() {
           pages<fhir4.Observation>(
             `Observation?patient=${id}&code=85354-9,8867-4,8310-5,9279-1,2708-6,59408-5,8302-2,29463-7,39156-5&_sort=-date&_count=200`,
           ),
-          pages<fhir4.Condition>(`Condition?patient=${id}&clinical-status=active&_count=200`),
-          pages<fhir4.Resource>(
-            `MedicationRequest?patient=${id}&status=active&_include=MedicationRequest:medication&_count=200`,
+          pages<fhir4.Condition>(
+            `Condition?patient=${id}&clinical-status=active&_count=200&_sort=_id`,
           ),
-          pages<fhir4.MedicationDispense>(`MedicationDispense?patient=${id}&_count=200`),
+          pages<fhir4.Resource>(
+            `MedicationRequest?patient=${id}&status=active&_include=MedicationRequest:medication&_count=200&_sort=_id`,
+          ),
+          pages<fhir4.MedicationDispense>(`MedicationDispense?patient=${id}&_count=200&_sort=_id`),
         ]);
         return {
           patient,
@@ -134,8 +136,8 @@ function PatientDetail() {
       retry: false,
       queryFn: async () => {
         const [tasks, appointments] = await Promise.all([
-          pages<fhir4.Task>(`Task?patient=${id}&_count=200`),
-          pages<fhir4.Appointment>(`Appointment?patient=${id}&_count=200`),
+          pages<fhir4.Task>(`Task?patient=${id}&_count=200&_sort=_id`),
+          pages<fhir4.Appointment>(`Appointment?patient=${id}&_count=200&_sort=_id`),
         ]);
         return { tasks, appointments };
       },
